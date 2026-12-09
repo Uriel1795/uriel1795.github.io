@@ -483,6 +483,7 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
 // against the simulator runtime. Keeps line numbers 1:1 so errors map back.
 // ============================================================================
 const Compiler = (() => {
+  const UNIT_WORDS = new Set(['degrees', 'deg', 'turns', 'rev', 'percent', 'pct', 'rpm', 'dps', 'msec', 'sec', 'inches', 'mm', 'cm', 'volt', 'voltageUnits', 'velocityUnits', 'rotationUnits']);
   const NAMESPACES = new Set(['vex', 'pros', 'std', 'v5', 'this_thread', 'c', 'okapi', 'chrono', 'adi']);
   const PRIM_TYPES = new Set(['int', 'double', 'float', 'bool', 'char', 'long', 'short', 'void', 'auto',
     'size_t', 'uint8_t', 'uint16_t', 'uint32_t', 'uint64_t', 'int8_t', 'int16_t', 'int32_t', 'int64_t',
@@ -884,6 +885,14 @@ const Compiler = (() => {
           if (t.v === 'waitUntil') { emit(t, 'while (!('); closeAs.set(pe, ')) await wait(5, msec)'); }
           else { emit(t, 'for (let __r = 0, __rn = ('); closeAs.set(pe, '); __r < __rn; __r++)'); if (toks[pe + 1].v === '{') loopHeaderEnds.add(pe); }
           parenDepth++; i += 2; lastSig = '('; stmtStart = false; continue;
+        }
+        // A unit name (degrees, percent, msec...) used in math is almost always a typo for a variable:
+        // position(degrees) - degrees. C++ compiles it (the unit counts as 0), so the bug is silent.
+        if (t.t === 'id' && UNIT_WORDS.has(t.v) && !(i > 0 && (toks[i - 1].v === '.' || toks[i - 1].v === '::'))
+            && !toks.some((x, k) => /^(double|int|float|long|auto|bool|short|unsigned|char|size_t)$/.test(x.v) && toks[k + 1] && toks[k + 1].v === t.v)) {   // not if the program declares its own variable with that name
+          const MATH = /^([-+*\/%<>]|<=|>=|==|!=|\+=|-=|\*=|\/=)$/;
+          const prev = toks[i - 1] ? toks[i - 1].v : '', next = toks[i + 1] ? toks[i + 1].v : '';
+          if (MATH.test(prev) || MATH.test(next)) warn(t, `'${t.v}' is a unit name, not a number, so this math won't use the value you want. Did you mean one of your own variables?`);
         }
         if (t.v === 'nullptr' || t.v === 'NULL') { emit(t, 'null'); i++; lastSig = 'x'; continue; }
         if (t.v === 'delete') { err(t, "'delete' is not supported in the simulator"); }
