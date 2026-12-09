@@ -136,6 +136,14 @@ body.fieldFocus .main { grid-template-columns: 1fr !important; }
 body.fieldFocus .editorCol, body.fieldFocus .simPanel { display: none !important; }
 body.fieldFocus .fieldWrap { height: auto; }
 
+/* name suggestions under a dialog's text box */
+.askSug { margin-top: -6px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg); max-height: 220px; overflow: auto; }
+.askSug .sh { padding: 7px 10px 4px; font-size: 11px; letter-spacing: .5px; text-transform: uppercase; color: var(--dim); }
+.askSug .sn { padding: 8px 10px; font-size: 12.5px; color: var(--muted); }
+.askSug button { display: flex; justify-content: space-between; gap: 10px; width: 100%; text-align: left; background: none; border: 0; color: var(--text); padding: 7px 10px; font-size: 13px; cursor: pointer; }
+.askSug button:hover, .askSug button.on { background: #2a3142; }
+.askSug button small { color: var(--dim); white-space: nowrap; }
+
 /* main */
 .main { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(380px, 1fr); min-height: 0; }
 .col { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -433,11 +441,12 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
 <!-- Generic dialog -->
 <div class="modalBg" id="askModal"><div class="modal" style="width:min(560px,100%)">
   <header><h3 id="askTitle"></h3><button class="btn" data-close>✕</button></header>
-  <div class="body"><div id="askMsg" class="note" style="font-size:13px;color:var(--text)"></div><div class="field" id="askField"><input type="text" id="askInput"></div>
+  <div class="body"><div id="askMsg" class="note" style="font-size:13px;color:var(--text)"></div><div class="field" id="askField"><input type="text" id="askInput" autocomplete="off" spellcheck="false"></div><div class="askSug" id="askSug" hidden></div>
   <textarea id="askText" spellcheck="false" style="display:none;width:100%;height:280px;background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:6px;font:12px var(--mono);padding:8px;resize:vertical"></textarea></div>
   <footer><button class="btn" id="askCancel">Cancel</button><button class="btn primary" id="askOk">OK</button></footer>
 </div></div>
 <input type="file" id="importFile" accept=".json,application/json" style="display:none">
+<script>window.RRSIM_CLOUD = { api: "https://robot-archive-api-production.up.railway.app/api/sim/projects" };</script>
 <script>
 // ============================================================================
 // VEX C++ subset -> async JavaScript compiler + linter
@@ -5496,24 +5505,168 @@ const View3D = (() => {
     <p class="note">Projects are saved in this browser. Use ⋯ → Export to copy a project out (to move it to another computer or hand it in) and ⋯ → Import to load one.</p>`;
 
   // ------------------------------------------------------------ dialogs (alert/confirm/prompt are blocked in the artifact frame)
-  function ask({ title, message = '', input = null, text = null, ok = 'OK', cancel = 'Cancel', danger = false, readOnly = false }) {
+  function ask({ title, message = '', input = null, text = null, ok = 'OK', cancel = 'Cancel', danger = false, readOnly = false, suggest = null, pickSubmits = false }) {
     return new Promise((resolve) => {
       const m = $('#askModal'); $('#askTitle').textContent = title; $('#askMsg').innerHTML = message;
       $('#askField').style.display = input !== null ? '' : 'none'; $('#askInput').value = input ?? '';
       const ta = $('#askText'); ta.style.display = text !== null ? '' : 'none'; ta.value = text ?? ''; ta.readOnly = readOnly;
       const okB = $('#askOk'), cB = $('#askCancel'); okB.textContent = ok; okB.className = 'btn ' + (danger ? 'stop' : 'primary'); cB.textContent = cancel; cB.style.display = cancel ? '' : 'none';
-      const done = (v) => { m.classList.remove('open'); okB.onclick = cB.onclick = null; $('#askInput').onkeydown = null; resolve(v); };
+      // suggestions: suggest(value) -> Promise<{ head, items: [{ value, sub }], empty }> or null
+      const sug = $('#askSug'); sug.hidden = true; sug.innerHTML = ''; let sugT = null, sugSeq = 0, hi = -1;
+      const rows = () => [...sug.querySelectorAll('button')];
+      const mark = () => rows().forEach((b, i) => b.classList.toggle('on', i === hi));
+      const pick = (v) => { $('#askInput').value = v; sug.hidden = true; if (pickSubmits) okB.click(); else $('#askInput').focus(); };
+      const refresh = () => {
+        if (!suggest) return;
+        clearTimeout(sugT);
+        sugT = setTimeout(async () => {
+          const seq = ++sugSeq, r = await suggest($('#askInput').value);
+          if (seq !== sugSeq) return;                       // a newer keystroke won
+          hi = -1;
+          if (!r) { sug.hidden = true; return; }
+          sug.innerHTML = (r.head ? `<div class="sh">${esc(r.head)}</div>` : '') + (r.items.length
+            ? r.items.map(it => `<button type="button" data-v="${esc(it.value)}"><span>${esc(it.value)}</span><small>${esc(it.sub || '')}</small></button>`).join('')
+            : `<div class="sn">${esc(r.empty || 'Nothing found.')}</div>`);
+          rows().forEach(b => b.onmousedown = (e) => { e.preventDefault(); pick(b.dataset.v); });
+          sug.hidden = false;
+        }, 220);
+      };
+      const done = (v) => { m.classList.remove('open'); okB.onclick = cB.onclick = null; $('#askInput').onkeydown = $('#askInput').oninput = null; clearTimeout(sugT); sugSeq++; sug.hidden = true; resolve(v); };
       okB.onclick = () => done(input !== null ? $('#askInput').value : text !== null ? ta.value : true);
       cB.onclick = () => done(null);
-      $('#askInput').onkeydown = (e) => { if (e.key === 'Enter') okB.click(); };
+      $('#askInput').oninput = refresh;
+      $('#askInput').onkeydown = (e) => {
+        const n = sug.hidden ? 0 : rows().length;
+        if (n && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); hi = (hi + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; mark(); return; }
+        if (e.key === 'Enter') { if (n && hi >= 0) { e.preventDefault(); pick(rows()[hi].dataset.v); return; } okB.click(); }
+      };
       m.querySelector('[data-close]').onclick = () => done(null);
       m.classList.add('open'); setTimeout(() => (input !== null ? $('#askInput') : okB).focus(), 30);
+      if (input !== null) refresh();
     });
   }
   async function copyText(t) { try { await navigator.clipboard.writeText(t); return true; } catch (e) { const ta = $('#askText'); ta.focus(); ta.select(); try { return document.execCommand('copy'); } catch (e2) { return false; } } }
   async function showCopy(title, message, text) {
     const r = await ask({ title, message, text, ok: 'Copy', cancel: 'Close', readOnly: true });
     if (r !== null) { const okd = await copyText(text); flashStatus(okd ? 'Copied to clipboard' : 'Select the text and copy it (Ctrl/⌘+C)', !okd); }
+  }
+
+  // ------------------------------------------------------------ cloud saves (Robot Archive build only)
+  // window.RRSIM_CLOUD = { api: 'https://…/api/sim/projects' } is set by the Robot Archive build.
+  const CLOUD = window.RRSIM_CLOUD || null;
+  const LS_CODES = 'rrsim.cloudCodes.v1';
+  const cloudCodes = load(LS_CODES, {});
+  // Same rules as the server (simProjects.js → checkName). Keep them in step.
+  const TEAM_RE = /^(?:\d{1,5}[A-Za-z]{0,2}|[A-Za-z]{2,6}\d{0,2})$/, PROJECT_RE = /^[A-Za-z0-9][A-Za-z0-9 _.()#'&+-]*$/;
+  function checkCloudName(raw) {
+    const name = String(raw ?? '').trim().replace(/\s+/g, ' ');
+    if (!name) return { error: 'Give the project a name: team number - project name, like "4610A - Skills Auton".' };
+    const dash = name.indexOf('-');
+    if (dash < 0) return { error: `"${name}" is missing the team number. Name it team number - project name, like "4610A - ${name}".` };
+    const team = name.slice(0, dash).trim(), project = name.slice(dash + 1).trim();
+    if (!team) return { error: 'Put your team number before the dash, like "4610A - Skills Auton".' };
+    if (!TEAM_RE.test(team)) return { error: `"${team}" doesn't look like a team number. Use your VEX team number before the dash, like 4610A, 34Q or BCUZ.` };
+    if (!project) return { error: `Add a project name after the dash, like "${team} - Skills Auton".` };
+    if (project.length > 60) return { error: 'The project name is too long (60 characters at most).' };
+    if (!PROJECT_RE.test(project)) return { error: "The project name can only use letters, numbers, spaces and - _ . ( ) # ' & +" };
+    return { name: `${team.toUpperCase()} - ${project}` };
+  }
+  const codeKey = (name) => name.toUpperCase();
+  async function cloudFetch(url, opts) {
+    let r;
+    try { r = await fetch(url, opts); } catch (e) { return { status: 0, body: { error: "Couldn't reach Robot Archive. Check the internet connection and try again." } }; }
+    let body = {}; try { body = await r.json(); } catch (e) { }
+    return { status: r.status, body };
+  }
+  // Suggestions: as soon as the text starts with a team number, list that team's saved projects.
+  const teamCache = new Map();
+  async function teamProjects(team) {
+    const k = team.toUpperCase(), c = teamCache.get(k);
+    if (c && Date.now() - c.t < 20000) return c.v;
+    const { status, body } = await cloudFetch(CLOUD.api + '/team/' + encodeURIComponent(team));
+    const v = status === 200 ? body.projects : null;
+    teamCache.set(k, { t: Date.now(), v }); return v;
+  }
+  const when = (iso) => { if (!iso) return ''; const d = new Date(iso), days = Math.floor((Date.now() - d) / 864e5); return days < 1 ? 'today' : days < 2 ? 'yesterday' : days < 30 ? days + ' days ago' : d.toLocaleDateString(); };
+  function nameSuggester(forSave) {
+    return async (value) => {
+      const v = String(value).trim(), dash = v.indexOf('-');
+      const team = (dash < 0 ? v : v.slice(0, dash)).trim(), typed = dash < 0 ? '' : v.slice(dash + 1).trim().toLowerCase();
+      if (!TEAM_RE.test(team)) return null;
+      const list = await teamProjects(team);
+      if (!list) return null;
+      const items = list.filter(p => !typed || p.name.toLowerCase().split(' - ').slice(1).join(' - ').includes(typed))
+        .map(p => ({ value: p.name, sub: 'saved ' + when(p.savedAt) }));
+      return {
+        head: forSave ? `Already saved for ${team.toUpperCase()}: pick one to save over it, or type a new name` : `Saved projects for ${team.toUpperCase()}`,
+        items, empty: list.length ? `No ${team.toUpperCase()} project matches "${typed}".` : `${team.toUpperCase()} hasn't saved any projects yet.`,
+      };
+    };
+  }
+  const errBox = (msg) => `<div style="color:#ff8a8d;margin-top:10px">⚠ ${esc(msg)}</div>`;
+  async function cloudSave() {
+    const p = currentProject(); if (!p) return;
+    persist();
+    const intro = 'Name it <b>team number - project name</b>, like <b>4610A - Skills Auton</b>.<br>Anyone who types this exact name can open it, but only you can save over it.';
+    let value = p.cloud || (checkCloudName(p.name).name || ''), err = '';
+    let name;
+    for (;;) {
+      const v = await ask({ title: 'Save to cloud', message: intro + (err ? errBox(err) : ''), input: value, ok: 'Save', suggest: nameSuggester(true) });
+      if (v === null) return;
+      const c = checkCloudName(v);
+      if (c.error) { value = v; err = c.error; continue; }
+      name = c.name; break;
+    }
+    let code = cloudCodes[codeKey(name)] || null;
+    for (;;) {
+      flashStatus('Saving to Robot Archive…');
+      const { status, body } = await cloudFetch(CLOUD.api, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, files: p.files.map(f => ({ name: f.name, content: f.content })), robot: p.robot, template: p.template, code }) });
+      if (status === 200) {
+        if (body.code || code) { cloudCodes[codeKey(body.name)] = body.code || code; save(LS_CODES, cloudCodes); }   // remember a typed code too
+        teamCache.delete(body.name.split(' - ')[0].toUpperCase());
+        p.cloud = body.name; p.cloudSavedAt = body.savedAt; save(LS.projects, projects); updateChips();
+        flashStatus(`Saved to the cloud as "${body.name}"`);
+        log('info', `Saved to the cloud as "${body.name}".`);
+        if (body.code) await ask({ title: 'Saved ✓', message: `Your project is saved as <b>${esc(body.name)}</b>. Anyone can open it with that name.<br><br>Save code: <b style="font:600 20px var(--mono);letter-spacing:2px">${esc(body.code)}</b><br><br>This browser remembers the code. <b>Write it down</b>: you'll need it to save over this project from a different computer.`, ok: 'Got it', cancel: '' });
+        return;
+      }
+      if (status === 409 && body.needCode) {
+        const v = await ask({ title: 'Save code needed', message: esc(body.error) + (code ? errBox('That save code is not right.') : ''), input: '', ok: 'Save' });
+        if (v === null) return;
+        code = v; continue;
+      }
+      await ask({ title: "Couldn't save", message: esc(body.error || `The server answered ${status}.`), ok: 'OK', cancel: '' });
+      return;
+    }
+  }
+  async function cloudOpen() {
+    let value = '', err = '', name;
+    for (;;) {
+      const v = await ask({ title: 'Open from cloud', message: 'Type your team number to see your saved projects, or the full name, like <b>4610A - Skills Auton</b>.' + (err ? errBox(err) : ''), input: value, ok: 'Open', suggest: nameSuggester(false), pickSubmits: true });
+      if (v === null) return;
+      const c = checkCloudName(v);
+      if (c.error) { value = v; err = TEAM_RE.test(v.trim()) ? `Pick one of ${v.trim().toUpperCase()}'s projects from the list, or type the full name after the team number.` : c.error; continue; }
+      name = c.name;
+      const { status, body } = await cloudFetch(CLOUD.api + '?name=' + encodeURIComponent(name));
+      if (status !== 200) { value = v; err = body.error || `The server answered ${status}.`; continue; }
+      if (SIM.prog && !SIM.prog.stopped) endProgram('Stopped', true);
+      let proj = Object.values(projects).find(q => q.cloud && q.cloud.toUpperCase() === body.name.toUpperCase());
+      if (proj) {
+        const okR = await ask({ title: 'Replace your copy?', message: `You already have <b>${esc(proj.name)}</b> from the cloud in this browser. Replace it with the saved version from ${esc(new Date(body.savedAt).toLocaleString())}?`, ok: 'Replace', danger: true });
+        if (!okR) return;
+      } else {
+        const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        proj = projects[id] = { id, created: Date.now() };
+      }
+      const tpl = Templates.LIST.some(t => t.id === body.template) ? body.template : 'empty';
+      Object.assign(proj, { name: body.name, template: tpl, style: Templates.LIST.find(t => t.id === tpl).style, robot: ROBOT_PRESETS.some(r => r.id === body.robot) ? body.robot : prefs.robot,
+        files: body.files.map(f => ({ name: f.name, content: f.content })), cloud: body.name, cloudSavedAt: body.savedAt, updated: Date.now() });
+      save(LS.projects, projects);
+      openProject(proj.id);
+      log('info', `Opened "${body.name}" from the cloud (saved ${new Date(body.savedAt).toLocaleString()}).` + (cloudCodes[codeKey(body.name)] ? '' : ' To save over it you will need its save code; or save it under a new name.'));
+      return;
+    }
   }
 
   // ------------------------------------------------------------ menu bar
@@ -5528,6 +5681,11 @@ const View3D = (() => {
       { t: 'h', label: 'Open project' },
       ...Object.values(projects).sort((a, b) => b.updated - a.updated).map(p => ({ t: 'radio', label: p.name, sub: Templates.LIST.find(t => t.id === p.template)?.name, checked: p.id === currentId, action: () => setSel('projSel', p.id) })),
       { t: 'sep' },
+      ...(CLOUD ? [
+        { t: 'h', label: 'Robot Archive cloud' },
+        { t: 'item', label: 'Save to cloud…', sub: currentProject() && currentProject().cloud ? 'Saved as ' + currentProject().cloud : 'Name it team number - project name', action: cloudSave },
+        { t: 'item', label: 'Open from cloud…', sub: 'Type the exact name it was saved with', action: cloudOpen },
+        { t: 'sep' }] : []),
       { t: 'item', label: 'Rename project…', action: () => projectAction('rename') },
       { t: 'item', label: 'Duplicate project', action: () => projectAction('duplicate') },
       { t: 'item', label: 'Reset files to template…', action: () => projectAction('reset') },
@@ -5703,7 +5861,7 @@ const View3D = (() => {
         <details><summary>Show the whole program</summary><pre class="lcode">${Lessons.hl(Lessons.program(les, SIM.preset))}</pre></details>`;
       $('#ltryBtn').onclick = () => tryLesson(les, false);
       if (proj) $('#lresetBtn').onclick = () => tryLesson(les, true);
-      $('#lcopyBtn').onclick = () => showCopy('Lesson program', Lessons.program(les, SIM.preset));
+      $('#lcopyBtn').onclick = () => showCopy('Lesson program', 'The whole program for this lesson, ready to paste into VEXcode:', Lessons.program(les, SIM.preset));
     }
     $$('#lmain [data-go]').forEach(b => b.onclick = () => showLesson(b.dataset.go));
     $('#lscroll').scrollTop = 0;
