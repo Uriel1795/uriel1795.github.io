@@ -205,8 +205,22 @@ li.CodeMirror-hint-active { background: var(--blue); color: #fff; }
 #brain { width: 100%; display: block; image-rendering: pixelated; cursor: pointer; aspect-ratio: 2/1; }
 .side { flex: 1; min-width: 160px; color: var(--muted); font-size: 12px; }
 .ctrlWrap { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
-#ctrl { width: 400px; max-width: 100%; touch-action: none; }
+#ctrl { width: 560px; max-width: 100%; touch-action: none; }
 .ctrlScreen { background: #0a2a1a; color: #7cf0a8; font: 12px/1.35 var(--mono); padding: 6px 8px; border-radius: 6px; width: 220px; white-space: pre; border: 1px solid #154a2e; min-height: 58px; }
+.ctrlInfo { flex: 1 1 420px; min-width: 0; }
+.ctrlOk { color: #3ecf8e; font-weight: 700; font-size: 14px; margin: 2px 0 8px; }
+.ctrlMap { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.ctrlMap th { text-align: left; font-weight: 600; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; padding: 4px 8px; border-bottom: 1px solid var(--line2); }
+.ctrlMap td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ctrlMap .cn { white-space: nowrap; color: var(--text); }
+.ctrlMap .own { display: inline-block; font-size: 10.5px; color: var(--muted); border: 1px solid var(--line2); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+.ctrlMap .cc { font-family: var(--mono); color: #e8a33d; white-space: nowrap; }
+.ctrlMap .cv { font-family: var(--mono); color: var(--muted); text-align: right; white-space: nowrap; width: 60px; }
+.ctrlMap tr.dim .cd { color: var(--dim); }
+.ctrlMap tr.on td { background: #f5a5241a; } .ctrlMap tr.on .cv { color: #f5a524; }
+.ctrlUnused summary { cursor: pointer; color: var(--muted); font-size: 12px; margin: 8px 0 4px; }
+.ctrlType { font-size: 11.5px; letter-spacing: .6px; text-transform: uppercase; color: var(--dim); margin: 2px 0 4px; }
+.ctrlNone { width: 220px; max-width: 100%; height: 120px; display: grid; place-items: center; border: 1.5px dashed var(--line2); border-radius: 14px; color: #3d4455; }
 .keys { display: grid; grid-template-columns: auto auto; gap: 2px 10px; font-size: 12px; color: var(--muted); }
 kbd { font: 11px var(--mono); background: var(--panel2); border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; color: var(--text); }
 table.sens { border-collapse: collapse; width: 100%; font: 12px var(--mono); }
@@ -309,7 +323,7 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
       </select>
       <select id="speedSel"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="20">Max</option></select>
       <input type="checkbox" id="realChk">
-      <button id="trailBtn"></button><button id="gridBtn"></button><button id="measureBtn"></button><button id="helpBtn"></button>
+      <button id="trailBtn"></button><button id="gridBtn"></button><button id="helpBtn"></button>
     </div>
   </div>
   <div class="menu" id="menuPanel" hidden></div>
@@ -350,6 +364,7 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
         <div class="fieldTools">
           <div class="seg" id="viewSeg"><button data-v="2d" class="on">2D</button><button data-v="3d">3D</button></div>
           <button class="btn fsBtn" id="fsBtn" title="Full-screen field (F)"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path class="fsIn" d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/><path class="fsOut" d="M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4"/></svg><span>Full screen</span></button>
+          <button class="btn fsBtn" id="measureBtn" title="Measure: click the field to get the distance and heading from the robot"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 14 14 2M2 14h4M2 14v-4M14 2h-4M14 2v4"/></svg><span>Measure</span></button>
           <button class="btn" id="view3dBtn" style="display:none"></button>
         </div>
         <div class="hint" id="fieldHint">Drag the robot to move it · scroll or Q/E on it to rotate · ▶ Run</div>
@@ -371,9 +386,12 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
         </div>
         <div class="simBody" data-p="controller" style="display:none">
           <div class="ctrlWrap">
-            <canvas id="ctrl" width="600" height="300"></canvas>
+            <div id="ctrlInfo" class="ctrlInfo" hidden></div>
+            <div class="ctrlNone" id="ctrlNone">
+              <svg width="120" height="64" viewBox="0 0 120 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M20 10h80a18 18 0 0 1 18 18v4c0 14-8 26-18 26-7 0-11-6-16-12H36c-5 6-9 12-16 12C10 58 2 46 2 32v-4a18 18 0 0 1 18-18z" stroke-dasharray="5 4"/><circle cx="36" cy="30" r="7"/><circle cx="84" cy="30" r="7"/></svg>
+            </div>
             <div>
-              <div class="ctrlScreen" id="ctrlScreen"></div>
+              <div class="ctrlScreen" id="ctrlScreen" title="What your code prints with Controller1.Screen"></div>
               <div style="height:10px"></div>
               <div class="keys" id="keyList"></div>
             </div>
@@ -4577,7 +4595,7 @@ const View3D = (() => {
   }
 
   function startProgram(b) {
-    resetSim();
+    resetSim(); resetLearn(); ctrlInfoKey = '';
     clearRunMarks();
     $('#console').innerHTML = ''; conLine = null; conCount = 0;
     SIM.realistic = prefs.realistic;
@@ -4807,7 +4825,7 @@ const View3D = (() => {
     if (padsBlocked) h = `<b style="color:#ff8a8d">This page isn't allowed to read controllers.</b><br>Open this page directly in Chrome or Edge (not inside another site) to drive.`;
     else if (!gp) h = `<b>No controller connected.</b><br>Plug a V5 controller into this computer with its USB cable (or connect any gamepad), then press a button on it.`;
     else if (!padMap(gp)) h = `<b>${esc(gp.id.split('(')[0].trim() || 'Controller')}</b> is connected but not set up yet.<br><button class="btn" id="padSetupBtn" style="margin-top:8px">Set up controller…</button>`;
-    else h = `<b style="color:#3ecf8e">● ${esc(gp.id.split('(')[0].trim() || 'Controller')}</b><br>Move the sticks: the picture follows them.<br><button class="btn" id="padSetupBtn" style="margin-top:8px">${padMaps[gp.id] ? 'Set up again…' : 'Change button layout…'}</button>`;
+    else h = `While your program runs, use one stick or button at a time: the list fills in with what each one does.<br><button class="btn" id="padSetupBtn" style="margin-top:8px">${padMaps[gp.id] ? 'Set up controller again…' : 'Change button layout…'}</button>`;
     if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = `<div style="grid-column:1/3;line-height:1.5">${h}</div>`; const bt = $('#padSetupBtn'); if (bt) bt.onclick = () => padSetup(activePad()); }
   }
   setInterval(renderPadStatus, 500);
@@ -4868,6 +4886,7 @@ const View3D = (() => {
     show(); tick();
   }
   function pollInput() {
+    try { learnTick(); } catch (e) { }
     const inp = readInput();
     const prev = SIM.input.buttons || {};
     SIM.input.axes = inp.axes; SIM.input.buttons = inp.buttons;
@@ -5086,7 +5105,8 @@ const View3D = (() => {
     $('#view3dBtn').classList.toggle('on', on); $('#view3dBtn').textContent = on ? '2D' : '3D';
     $$('#viewSeg button').forEach(b => b.classList.toggle('on', (b.dataset.v === '3d') === on));
     $('#camSel').style.display = on ? '' : 'none';
-    if (on && measure.on) { measure.on = false; measure.pt = null; }
+    if (on && measure.on) { measure.on = false; measure.pt = null; $('#measureBtn').classList.remove('on'); }
+    $('#measureBtn').hidden = on;
     if (on && !v3) {
       $('#view3dBtn').disabled = true; setState('Loading 3D…');
       try {
@@ -5123,29 +5143,118 @@ const View3D = (() => {
   window.addEventListener('pointerup', () => { if (SIM.brainTouch.pressing) { SIM.brainTouch.pressing = false; if (SIM.prog && !SIM.prog.stopped && SIM.brainTouch.onRelease) launchTop('touch', SIM.brainTouch.onRelease); } });
 
   // ------------------------------------------------------- controller view
-  const ctrlC = $('#ctrl'), cctx = ctrlC.getContext('2d');
-  const CBTN = { L1: [130, 32, 'L1'], L2: [130, 8, 'L2'], R1: [470, 32, 'R1'], R2: [470, 8, 'R2'], Up: [175, 150, '▲'], Down: [175, 210, '▼'], Left: [145, 180, '◀'], Right: [205, 180, '▶'], X: [425, 150, 'X'], B: [425, 210, 'B'], Y: [395, 180, 'Y'], A: [455, 180, 'A'] };
-  const STICKS = [{ x: 175, y: 95, ax: 3, ay: 2, name: 'L' }, { x: 425, y: 95, ax: 1, ay: 0, name: 'R' }];
+  // No picture: a "connected" line and a list of what each control does in THIS program. The list is
+  // learned while the student drives: when one control is used on its own, the sim notes which motors
+  // (and 3-wire outputs) react, then describes it (drive forward/back, turning, intake, clamp...).
+  function padType(gp) {
+    if (!gp) return null;
+    if (isVex(gp)) return 'v5';
+    if (/xbox|xinput|045e/i.test(gp.id)) return 'xbox';
+    if (/054c|dualshock|dualsense|playstation|wireless controller/i.test(gp.id)) return 'ps';
+    return 'generic';
+  }
+  const PAD_NAMES = { v5: 'VEX V5 Controller', xbox: 'Xbox controller', ps: 'PlayStation controller', generic: 'Game controller' };
+  // the controller's own name for each V5 control (standard layout, V5 button positions)
+  const OWN_NAMES = {
+    xbox: { L1: 'LB', L2: 'LT', R1: 'RB', R2: 'RT', X: 'Y', A: 'B', B: 'A', Y: 'X' },
+    ps: { X: '△', A: '○', B: '✕', Y: '□' },
+  };
+  const CONTROLS = [
+    { id: 'Axis3', kind: 'axis', i: 2, label: 'Left stick ↕', code: ['Axis3', 'ANALOG_LEFT_Y'] },
+    { id: 'Axis4', kind: 'axis', i: 3, label: 'Left stick ↔', code: ['Axis4', 'ANALOG_LEFT_X'] },
+    { id: 'Axis2', kind: 'axis', i: 0, label: 'Right stick ↕', code: ['Axis2', 'ANALOG_RIGHT_Y'] },
+    { id: 'Axis1', kind: 'axis', i: 1, label: 'Right stick ↔', code: ['Axis1', 'ANALOG_RIGHT_X'] },
+    ...['L1', 'L2', 'R1', 'R2', 'Up', 'Down', 'Left', 'Right', 'A', 'B', 'X', 'Y'].map(k => ({ id: k, kind: 'btn', label: k, code: ['Button' + k, 'DIGITAL_' + k.toUpperCase()] })),
+  ];
+  // ---- learning
+  const learn = { effects: {}, base: null, active: null, since: 0 };
+  function resetLearn() { learn.effects = {}; learn.base = null; learn.active = null; }
+  function motorOut(m) {           // signed share of full speed the code is asking for right now
+    const c = m.cmd || {};
+    if (c.type === 'vel') return Math.max(-1, Math.min(1, c.rpm / (m.maxRpm || 200)));
+    if (c.type === 'volt') return Math.max(-1, Math.min(1, c.volts / 12));
+    if (c.type === 'pos') return Math.sign((c.target || 0) - m.pos) * Math.min(1, (c.rpm || 0) / (m.maxRpm || 200));
+    return 0;
+  }
+  function snapshot() {
+    const mo = {}; for (const k in SIM.motors) mo[k] = motorOut(SIM.motors[k]);
+    const adi = {}; for (const k in SIM.adi) adi[k] = SIM.adi[k].value;
+    return { mo, adi };
+  }
+  function learnTick() {
+    if (!SIM.running || !SIM.prog || SIM.prog.stopped) return;
+    const inp = SIM.input, act = [];
+    CONTROLS.forEach(ct => { if (ct.kind === 'axis' ? Math.abs(inp.axes[ct.i] || 0) > 0.3 : inp.buttons && inp.buttons[ct.id]) act.push(ct); });
+    if (!act.length) { learn.base = snapshot(); learn.active = null; return; }
+    if (act.length > 1 || !learn.base) { learn.active = null; return; }          // only learn from one control at a time
+    const ct = act[0];
+    if (learn.active !== ct.id) { learn.active = ct.id; learn.since = SIM.t; return; }
+    if (SIM.t - learn.since < 80) return;                                         // give the code a loop or two to react
+    const now = snapshot(), sign = ct.kind === 'axis' ? Math.sign(inp.axes[ct.i]) : 1;
+    const eff = { motors: {}, adi: {} };
+    for (const k in now.mo) { const d = now.mo[k] - (learn.base.mo[k] || 0); if (Math.abs(d) > 0.05) eff.motors[k] = Math.sign(d) * sign; }
+    for (const k in now.adi) if (now.adi[k] !== (learn.base.adi[k] ?? 0)) eff.adi[k] = true;
+    if (Object.keys(eff.motors).length || Object.keys(eff.adi).length) learn.effects[ct.id] = eff;
+    else if (!learn.effects[ct.id]) learn.effects[ct.id] = { none: true };
+  }
+  function deviceName(port) {
+    for (const { name, obj } of SIM.devices) { try { if (obj instanceof VexMotor && obj.port === +port) return name; if (obj instanceof ProsMotor && obj.parts && obj.parts.length === 1 && obj.parts[0].port === +port) return name; } catch (e) { } }
+    for (const { name, obj } of SIM.devices) { try { if (motorPortsOf(obj).includes(+port)) return name; } catch (e) { } }
+    return null;
+  }
+  function adiName(port) {
+    for (const { name, obj } of SIM.devices) if ((obj instanceof VexDigitalOut || obj instanceof ProsDigitalOut) && String(obj.port).toUpperCase() === port) return name;
+    return null;
+  }
+  function describe(eff, ct) {
+    if (!eff) return null;
+    if (eff.none) return 'Nothing happened when it was used';
+    const parts = [], L = SIM.roles.L || [], R = SIM.roles.R || [];
+    const sideSign = (ports) => { const v = ports.filter(p => eff.motors[p] != null).map(p => eff.motors[p] * (L.includes(+p) ? 1 : -1)); return v.length ? Math.sign(v.reduce((a, b) => a + b, 0)) : 0; };
+    // drive sides: right motors are mounted mirrored, so "forward" for them is negative
+    const ls = sideSign(L.map(String)), rs = sideSign(R.map(String));
+    const fwdWord = (sg) => ct.kind === 'axis' ? (sg > 0 ? 'forward / back' : 'back / forward (reversed)') : (sg > 0 ? 'forward' : 'backward');
+    if (ls && rs) parts.push(ls === rs ? 'Drive ' + fwdWord(ls) : 'Turning' + (ct.kind === 'btn' ? (ls > 0 ? ' right' : ' left') : ''));
+    else if (ls) parts.push('Left side of the drive ' + fwdWord(ls));
+    else if (rs) parts.push('Right side of the drive ' + fwdWord(rs));
+    const others = {};
+    for (const [port, sg] of Object.entries(eff.motors)) {
+      if (L.includes(+port) || R.includes(+port)) continue;
+      const raw = deviceName(port) || 'Motor', nm = raw.charAt(0).toUpperCase() + raw.slice(1);
+      (others[nm] = others[nm] || { ports: [], sg }).ports.push(port);
+    }
+    for (const [nm, o] of Object.entries(others)) parts.push(`${nm} (port ${o.ports.join(', ')})${ct.kind === 'btn' ? (o.sg > 0 ? ' forward' : ' reverse') : ''}`);
+    for (const port of Object.keys(eff.adi)) { const raw = adiName(port) || 'Piston'; parts.push(`${raw.charAt(0).toUpperCase() + raw.slice(1)} (3-wire ${port}) toggles`); }
+    return parts.join(' · ');
+  }
+  function codeReads(ct) {
+    const p = currentProject(); if (!p) return false;
+    const src = p.files.map(f => docs[f.name] ? docs[f.name].getValue() : f.content).join('\n').replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '');
+    return ct.code.some(n => new RegExp('\\b' + n + '\\b').test(src));
+  }
+  let ctrlInfoKey = '';
   function drawController() {
-    const c = cctx; c.clearRect(0, 0, 600, 300);
-    const inp = SIM.running ? SIM.input : readInput();
-    c.fillStyle = '#1f232c'; rr(c, 60, 40, 480, 230, 70); c.fill(); c.strokeStyle = '#333a49'; c.lineWidth = 2; c.stroke();
-    c.fillStyle = '#10261a'; rr(c, 245, 70, 110, 55, 6); c.fill();
-    c.fillStyle = '#7cf0a8'; c.font = '10px ui-monospace, monospace'; c.textAlign = 'left'; ctrlLines.forEach((l, i) => c.fillText(l.slice(0, 17), 251, 87 + i * 14));
-    for (const s of STICKS) {
-      c.beginPath(); c.arc(s.x, s.y, 38, 0, Math.PI * 2); c.fillStyle = '#12151b'; c.fill();
-      const vx = inp.axes[s.ax] || 0, vy = inp.axes[s.ay] || 0;
-      c.beginPath(); c.arc(s.x + vx * 24, s.y - vy * 24, 20, 0, Math.PI * 2); c.fillStyle = (vx || vy) ? '#f5a524' : '#3a4150'; c.fill();
-    }
-    for (const [k, [x, y, lab]] of Object.entries(CBTN)) {
-      const on = inp.buttons && inp.buttons[k];
-      if (k.startsWith('L') && k.length === 2 || k.startsWith('R') && k.length === 2) { rr(c, x - 38, y, 76, 20, 8); c.fillStyle = on ? '#f5a524' : '#2b313d'; c.fill(); }
-      else { c.beginPath(); c.arc(x, y, 15, 0, Math.PI * 2); c.fillStyle = on ? '#f5a524' : '#2b313d'; c.fill(); }
-      c.fillStyle = on ? '#111' : '#cfd5de'; c.font = '600 12px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(lab, x, y + (k.length === 2 && /[LR]\d/.test(k) ? 10 : 0)); c.textBaseline = 'alphabetic';
-    }
-    c.fillStyle = '#8b93a7'; c.font = '11px system-ui'; c.textAlign = 'center';
-    c.fillText(`Axis3 ${Math.round((inp.axes[2] || 0) * 100)}  Axis4 ${Math.round((inp.axes[3] || 0) * 100)}`, 175, 145 - 2 + 120);
-    c.fillText(`Axis2 ${Math.round((inp.axes[0] || 0) * 100)}  Axis1 ${Math.round((inp.axes[1] || 0) * 100)}`, 425, 265);
+    const gp = activePad(), ready = gp && padMap(gp), type = ready ? padType(gp) : null;
+    $('#ctrlNone').hidden = !!type; $('#ctrlInfo').hidden = !type; $('#ctrlScreen').hidden = !type;
+    if (!type) { ctrlInfoKey = ''; return; }
+    const inp = SIM.running ? SIM.input : readInput(), own = OWN_NAMES[type] || {};
+    const rows = CONTROLS.map(ct => {
+      const val = ct.kind === 'axis' ? Math.round((inp.axes[ct.i] || 0) * 100) : (inp.buttons && inp.buttons[ct.id] ? 1 : 0);
+      const read = codeReads(ct), eff = learn.effects[ct.id];
+      const what = eff && eff.none && !read ? null : describe(eff, ct);      // "nothing happened" only matters if the code reads it
+      const doing = what || (read ? (SIM.running ? 'Try it: use this control on its own' : 'Run your program and try it') : 'Not used by your code');
+      return { ct, val, on: ct.kind === 'axis' ? Math.abs(val) > 5 : !!val, read, learned: !!what, doing };
+    });
+    const key = type + JSON.stringify(rows.map(r => [r.val, r.doing, r.read]));
+    if (key === ctrlInfoKey) return; ctrlInfoKey = key;
+    const used = rows.filter(r => r.read || r.learned), unused = rows.filter(r => !r.read && !r.learned);
+    const pros = (currentProject() || {}).style === 'pros';
+    const row = (r) => `<tr class="${r.on ? 'on' : ''}${r.learned ? '' : ' dim'}"><td class="cn">${esc(r.ct.label)}${own[r.ct.id] ? ` <span class="own">${esc(own[r.ct.id])}</span>` : ''}</td>
+      <td class="cc">${esc(r.ct.code[pros ? 1 : 0])}</td><td class="cd">${esc(r.doing)}</td><td class="cv">${r.ct.kind === 'axis' ? r.val : (r.val ? 'pressed' : '')}</td></tr>`;
+    $('#ctrlInfo').innerHTML = `<div class="ctrlOk">● ${esc(PAD_NAMES[type])} connected</div>
+      <table class="ctrlMap"><tr><th>Control</th><th>In code</th><th>What it does in your program</th><th></th></tr>
+      ${used.length ? used.map(row).join('') : `<tr><td colspan="4" class="dim">Your code doesn't read the controller yet.</td></tr>`}</table>
+      ${unused.length ? `<details class="ctrlUnused"><summary>${unused.length} controls not used by your code</summary><table class="ctrlMap">${unused.map(row).join('')}</table></details>` : ''}`;
   }
   // ------------------------------------------------------- sensors/graph
   function renderSensors() {
@@ -5740,7 +5849,7 @@ const View3D = (() => {
       { t: 'item', label: 'Lessons…', sub: 'Driver control and autonomous, easiest first', action: () => openLearn() },
       { t: 'item', label: 'How to use the simulator', action: () => $('#helpBtn').click() },
       { t: 'item', label: 'API reference', action: () => $('#simTabs .tab[data-p=docs]').click() },
-      { t: 'item', label: 'Keyboard & controller', action: () => $('#simTabs .tab[data-p=controller]').click() },
+      { t: 'item', label: 'Controller setup & test', sub: 'Plug in a V5 controller with USB', action: () => $('#simTabs .tab[data-p=controller]').click() },
       { t: 'sep' },
       { t: 'note', label: 'Field: VEX V5RC Override, positions and models from VEX\'s official field CAD. Rules: game manual v2.2.' },
     ],
