@@ -151,6 +151,9 @@ body.fieldFocus .fieldWrap { height: auto; }
 .glbBtns { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 fieldset.rglb { grid-column: 1 / -1; }
 
+.emptyPill { pointer-events: auto; cursor: pointer; background: #e8a33d22; color: #e8a33d; border: 1px solid #e8a33d88; font: inherit; font-size: 12px; }
+.emptyPill:hover { background: #e8a33d44; }
+
 /* main */
 .main { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(380px, 1fr); min-height: 0; }
 .col { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -361,6 +364,7 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
           <span class="pill" id="timerPill">0:15</span>
           <span class="pill state" id="statePill">Ready</span>
           <span class="pill blue" id="scoreBlue">BLUE 0</span>
+          <button class="pill emptyPill" id="emptyPill" hidden title="Bring the goals and game elements back">Empty practice field ✕</button>
         </div>
         <div id="view3dWrap" style="position:absolute;inset:44px 8px 8px;display:none;place-items:center"></div>
         <select class="sel camSel" id="camSel" title="Camera angle (3D view)" style="display:none">
@@ -1356,6 +1360,12 @@ function checkStop() { if (!SIM.prog || SIM.prog.stopped || taskKilled(SIM.curTa
 // ------------------------------------------------------------------ motors
 function motorTarget(m) {
   const c = m.cmd;
+  // A speed that isn't a number (0/0, sqrt of a negative...) would send the robot to nowhere.
+  // A real motor ignores it; here it stops the motor and the Terminal explains why.
+  for (const k of ['rpm', 'volts', 'target']) if (k in c && !Number.isFinite(c[k])) {
+    if (!m.nanWarned) { m.nanWarned = true; SIM.hooks.badNumber && SIM.hooks.badNumber(m, c[k]); }
+    m.cmd = { type: 'stop', mode: 'brake' }; return { rpm: 0, tau: 0.03, brake: true };
+  }
   switch (c.type) {
     case 'vel': return { rpm: Math.max(-m.maxRpm, Math.min(m.maxRpm, c.rpm)) * m.eff, tau: 0.06 };
     case 'volt': return { rpm: Math.max(-12, Math.min(12, c.volts)) / 12 * m.maxRpm * m.eff, tau: 0.09 };
@@ -1442,6 +1452,7 @@ function stepRobot(dt) {
   const v = (vl + vr) / 2;
   const w = (vl - vr) / track * 180 / Math.PI * scrub; // deg/s clockwise
   const ox = r.x, oy = r.y;
+  if (!Number.isFinite(v) || !Number.isFinite(w)) { r.sideRpmL = r.sideRpmR = 0; return; }
   const hm = (r.h + w * dt / 2) * Math.PI / 180;
   r.x += v * Math.sin(hm) * dt; r.y += v * Math.cos(hm) * dt;
   r.h = ((r.h + w * dt) % 360 + 360) % 360; r.hCont += w * dt;
@@ -4575,6 +4586,9 @@ const RobotModels = (() => {
     renderProjSel(); built = null; dirtySinceBuild = true;
     renderDocs();
     log('info', `Opened project "${p.name}" (${Templates.LIST.find(t => t.id === p.template)?.name || p.template})`);
+    if (prefs.emptyField && prefs.emptyFieldFromLesson && !(p.lesson && (Lessons.LIST.find(l => l.id === p.lesson) || {}).cat === 'auton')) {
+      setTimeout(() => setEmptyField(false), 0);     // the empty field was only for the lesson
+    }
     setTimeout(() => runLint(), 50);
   }
   function renderProjSel() {
@@ -4767,6 +4781,12 @@ const RobotModels = (() => {
 
   function startProgram(b) {
     resetSim(); resetLearn(); ctrlInfoKey = '';
+    SIM.hooks.badNumber = (m, v) => {
+      const nm = deviceName(m.port);
+      conSys(`⚠ ${nm ? nm + ' (port ' + m.port + ')' : 'The motor on port ' + m.port} was told to spin at ${v} ("not a number"), so it was stopped. ` +
+        `Check the value you pass to spin(): it usually comes from dividing by zero (like error / fabs(error) when the error reaches 0), ` +
+        `the square root of a negative number, or a variable that was never given a value.`, 'err');
+    };
     clearRunMarks();
     $('#console').innerHTML = ''; conLine = null; conCount = 0;
     SIM.realistic = prefs.realistic;
@@ -5169,6 +5189,7 @@ const RobotModels = (() => {
   function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
   const ITEMC = { red: ['#ff5a5f', '#a3151a'], blue: ['#4c8dff', '#123f9c'], yellow: ['#ffd23f', '#a07800'] };
   function drawItem(c, x, y, it, scale = 1, held = false) {
+    if (!Number.isFinite(arguments[1]) || !Number.isFinite(arguments[2])) return;   // never let one bad position stop the whole field drawing
     if (it.kind === 'cup') {
       const r = Math.max(4, CUP_R * K * 1.1 * scale);
       c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fillStyle = it.clearUp ? '#cfe6ff55' : '#8e949d'; c.fill();
@@ -6154,8 +6175,9 @@ const RobotModels = (() => {
   });
 
   // ------------------------------------------------------------ empty field
-  function setEmptyField(on) {
-    prefs.emptyField = on; savePrefs(); SIM.emptyField = on;
+  function setEmptyField(on, fromLesson = false) {
+    prefs.emptyField = on; prefs.emptyFieldFromLesson = on && fromLesson; savePrefs(); SIM.emptyField = on;
+    $('#emptyPill').hidden = !on;
     $('#resetBtn').click(); updateChips();
     log('info', on ? 'Empty practice field: goals and game elements removed (View → Empty practice field to bring them back).' : 'Game elements are back on the field.');
   }
@@ -6227,7 +6249,7 @@ const RobotModels = (() => {
     openProject(proj.id);
     const comp = /competition\s+Competition/.test(Lessons.program(les, SIM.preset));
     setSel('modeSel', comp ? 'driver' : 'free');
-    if (les.cat === 'auton' && !prefs.emptyField) setEmptyField(true);
+    if (les.cat === 'auton' && !prefs.emptyField) setEmptyField(true, true);
     else $('#resetBtn').click();
     closeLearn(); updateChips();
     log('info', les.cat === 'driver'
@@ -6261,6 +6283,8 @@ const RobotModels = (() => {
     if (!activePad()) conSys('⚠ No controller connected: plug a V5 controller in with USB and press a button on it.', 'err');
   }
 
+  $('#emptyPill').hidden = !prefs.emptyField;
+  $('#emptyPill').onclick = () => setEmptyField(false);
   $('#learnBtn').onclick = (e) => { e.stopPropagation(); if ($('#learnView').hidden) openLearn(); else closeLearn(); };
   $('#chipLesson').onclick = () => { const p = currentProject(); if (p && p.lesson) openLearn(p.lesson); };
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#learnView').hidden && !document.querySelector('.modalBg.open')) closeLearn(); });
