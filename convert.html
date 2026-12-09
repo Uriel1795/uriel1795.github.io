@@ -1,0 +1,1050 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Convert a CAD file — Robot Archive</title>
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#12171A">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<!-- The import map has to come before any module script on the page, or the
+     addon loaders fail to resolve the bare specifier "three". -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<style>
+:root{
+  --paper:#F3F4F2; --ink:#12171A; --ink-60:#5A6468; --rule:#C9CDC9;
+  --red:#E4002B; --blue:#0072CE; --alu:#B4BAB8; --stage:#151B1E;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--paper);color:var(--ink);
+  font-family:"Archivo",system-ui,sans-serif;font-variation-settings:"wdth" 100;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:900px;margin:0 auto;padding:20px 20px 72px}
+.masthead{
+  display:flex;align-items:baseline;justify-content:space-between;gap:16px;
+  padding-bottom:14px;border-bottom:1.5px solid var(--ink);flex-wrap:wrap;
+}
+.mark{font-variation-settings:"wdth" 118,"wght" 800;font-size:24px;text-transform:uppercase}
+.mark em{font-style:normal;color:var(--red)}
+.mark a{color:inherit;text-decoration:none}
+.mark a:hover{color:var(--red)}
+.mark a:hover em{color:var(--ink)}
+.mark span{
+  font-variation-settings:"wdth" 100,"wght" 500;font-size:12px;letter-spacing:.16em;
+  color:var(--ink-60);margin-left:10px;
+}
+.eyebrow{
+  font-family:"IBM Plex Mono",monospace;font-size:11px;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--ink-60);font-weight:500;margin:0 0 10px;
+}
+.lede{margin:22px 0 0;font-size:16px;line-height:1.65;color:var(--ink-60)}
+.lede b{color:var(--ink);font-variation-settings:"wdth" 100,"wght" 700}
+
+/* drop zone */
+.drop{
+  margin-top:26px;border:2px dashed var(--rule);background:#fff;
+  padding:44px 24px;text-align:center;transition:border-color .15s, background .15s;
+}
+.drop.over{border-color:var(--blue);background:#F2F8FE}
+.drop[hidden]{display:none}
+.drop h2{margin:0 0 6px;font-variation-settings:"wdth" 104,"wght" 700;font-size:19px}
+.drop p{margin:0;font-size:13.5px;color:var(--ink-60)}
+.drop button{margin-top:16px}
+
+.privacy{margin:12px 0 0;text-align:center;font-size:13.5px;line-height:1.6;color:var(--ink-60)}
+.privacy b{color:var(--ink);font-variation-settings:"wdth" 100,"wght" 700}
+.privacy .fineprint{
+  display:inline-block;margin-top:6px;font-family:"IBM Plex Mono",monospace;
+  font-size:11.5px;letter-spacing:.01em;
+}
+.privacy[hidden]{display:none}
+
+button{
+  font:inherit;cursor:pointer;border:1.5px solid var(--ink);background:var(--ink);
+  color:var(--paper);padding:10px 18px;font-size:14px;
+  font-variation-settings:"wdth" 96,"wght" 600;
+}
+button:hover{background:#000}
+button.ghost{background:none;color:var(--ink)}
+button.ghost:hover{background:var(--ink);color:var(--paper)}
+button:disabled{opacity:.35;cursor:not-allowed}
+
+/* panels */
+.panel{margin-top:26px;border:1px solid var(--rule);background:#fff;padding:20px}
+.panel[hidden]{display:none}
+
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--rule);border:1px solid var(--rule)}
+.stats div{background:#fff;padding:12px 14px}
+.stats dt{
+  font-family:"IBM Plex Mono",monospace;font-size:10.5px;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--ink-60);margin:0 0 5px;
+}
+.stats dd{margin:0;font-size:16px;font-variation-settings:"wdth" 96,"wght" 700}
+.stats dd.warn{color:var(--red)}
+
+label.ctl{display:block;margin:22px 0 8px;font-family:"IBM Plex Mono",monospace;
+  font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-60)}
+input[type=range]{width:100%;accent-color:var(--ink)}
+select{
+  font:inherit;font-size:14px;padding:8px 10px;border:1.5px solid var(--ink);
+  background:#fff;color:var(--ink);
+}
+.ratioline{display:flex;justify-content:space-between;font-family:"IBM Plex Mono",monospace;
+  font-size:12px;color:var(--ink-60);margin-top:6px}
+.ratioline b{color:var(--ink)}
+.hint{margin-top:8px;font-size:13px;color:var(--ink-60);line-height:1.6}
+
+/* scale row */
+.scalerow{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.sizeout{
+  font-family:"IBM Plex Mono",monospace;font-size:13px;color:var(--ink-60);line-height:1.6;
+}
+.sizeout b{color:var(--ink);font-size:14px}
+.sizeout .flag{color:var(--red)}
+
+.log{
+  margin-top:18px;background:#1B2225;color:#D6DCDA;padding:14px 16px;
+  font-family:"IBM Plex Mono",monospace;font-size:12px;line-height:1.65;
+  max-height:190px;overflow:auto;white-space:pre-wrap;
+}
+.log[hidden]{display:none}
+.log .ok{color:#7BD88F}
+.log .bad{color:#FF8AA0}
+
+.notice{
+  margin:0 0 18px;padding:12px 14px;background:#fff;border-left:3px solid var(--red);
+  font-size:13.5px;line-height:1.6;
+}
+.notice.calm{border-left-color:var(--blue)}
+.notice[hidden]{display:none}
+
+#view{display:block;width:100%;height:340px;background:var(--stage)}
+.viewwrap{margin-top:20px;position:relative}
+.viewwrap p{
+  position:absolute;right:12px;bottom:10px;margin:0;
+  font-family:"IBM Plex Mono",monospace;font-size:10.5px;letter-spacing:.1em;
+  text-transform:uppercase;color:rgba(243,244,242,.45);
+}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px;align-items:center}
+.result{font-family:"IBM Plex Mono",monospace;font-size:13px}
+.result b{font-size:15px}
+
+/* what each format carries */
+.formats{
+  width:100%;border-collapse:collapse;margin-top:12px;font-size:13.5px;
+}
+.formats th,.formats td{
+  text-align:left;padding:8px 10px;border-bottom:1px solid var(--rule);vertical-align:top;
+}
+.formats th{
+  font-family:"IBM Plex Mono",monospace;font-size:10.5px;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--ink-60);font-weight:500;
+}
+.formats td.ext{font-family:"IBM Plex Mono",monospace;font-weight:500;white-space:nowrap}
+.formats td.no{color:var(--red)}
+details.more{margin-top:26px}
+details.more summary{
+  cursor:pointer;font-family:"IBM Plex Mono",monospace;font-size:11.5px;
+  letter-spacing:.1em;text-transform:uppercase;color:var(--ink-60);
+}
+details.more summary:hover{color:var(--ink)}
+details.more p{font-size:14px;line-height:1.65;color:var(--ink-60)}
+details.more p b{color:var(--ink);font-variation-settings:"wdth" 100,"wght" 700}
+
+footer a{color:var(--ink-60);text-decoration:none;border-bottom:1px solid var(--rule)}
+footer a:hover{color:var(--ink);border-color:var(--ink)}
+footer .row{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px}
+footer{margin-top:44px;padding-top:18px;border-top:1px solid var(--rule);
+  font-family:"IBM Plex Mono",monospace;font-size:11.5px;color:var(--ink-60);line-height:1.8}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <div class="mark"><a href="index.html">← Robot <em>Archive</em></a> <span>Convert</span></div>
+  </header>
+
+  <p class="lede">The archive only takes <b>.glb</b> files. Fusion, Onshape, SolidWorks and
+    Inventor do not export one. Drop whatever your CAD program gave you here and you will get
+    a .glb back &mdash; <b>without sending your file to anyone</b>.</p>
+
+  <p class="lede" style="font-size:14px">This matters more than it sounds. The free converter
+    sites ask you to upload your robot to a server you know nothing about, and half of them
+    hand you back a file you have no reason to trust. Nothing leaves your computer here.
+    The conversion runs inside this page.</p>
+
+  <div class="drop" id="drop">
+    <h2>Drop your CAD file here</h2>
+    <p>.step &middot; .stp &middot; .iges &middot; .igs &middot; .brep &middot; .stl &middot;
+       .obj &middot; .ply &middot; .fbx &middot; .3mf &middot; .dae &middot; .gltf</p>
+    <button type="button" id="pick">Choose a file&hellip;</button>
+  </div>
+
+  <p class="privacy" id="privacy">
+    <b>Your file stays on your computer.</b> It is not uploaded &mdash; here or anywhere else.<br>
+    <span class="fineprint">Got an .obj with a .mtl, or a model with texture images?
+      Drop them all in together.</span>
+  </p>
+
+  <section class="panel" id="info" hidden>
+    <p class="notice" id="filewarn" hidden></p>
+    <h2 class="eyebrow">What you gave me</h2>
+    <dl class="stats" id="instats"></dl>
+
+    <div id="stepctl" hidden>
+      <label class="ctl" for="quality">How finely should the curves be rounded off?</label>
+      <input type="range" id="quality" min="0" max="2" step="1" value="1">
+      <div class="ratioline">
+        <span>fewer triangles</span>
+        <span id="qualityval"></span>
+        <span>smoother curves</span>
+      </div>
+      <p class="hint" id="qualityhint"></p>
+    </div>
+
+    <div class="actions">
+      <button type="button" id="go">Convert to .glb</button>
+      <button type="button" class="ghost" id="reset">Use a different file</button>
+      <span class="result" id="result"></span>
+    </div>
+
+    <pre class="log" id="log" hidden></pre>
+  </section>
+
+  <section class="panel" id="out" hidden>
+    <h2 class="eyebrow">Here it is</h2>
+    <dl class="stats" id="outstats"></dl>
+
+    <label class="ctl" for="units">Was your CAD file in&hellip;</label>
+    <div class="scalerow">
+      <select id="units">
+        <option value="0.001">millimetres</option>
+        <option value="0.01">centimetres</option>
+        <option value="0.0254">inches</option>
+        <option value="1">metres &mdash; already the right size</option>
+      </select>
+      <span class="sizeout" id="sizeout"></span>
+    </div>
+    <p class="hint" id="unithint"></p>
+
+    <div class="viewwrap">
+      <canvas id="view"></canvas>
+      <p>drag to orbit</p>
+    </div>
+    <p class="lede" style="font-size:14px">Have a look before you download. Spin it around and
+      check nothing is missing or inside-out.</p>
+
+    <p class="notice calm" id="nextstep" hidden></p>
+
+    <div class="actions">
+      <button type="button" id="download">Download the .glb</button>
+      <button type="button" class="ghost" id="reset2">Convert something else</button>
+    </div>
+  </section>
+
+  <section class="panel" id="table">
+    <h2 class="eyebrow">What survives the trip</h2>
+    <p style="margin:0;font-size:14px;line-height:1.65;color:var(--ink-60)">
+      Not every format carries the same information. This is what you can expect to get back.</p>
+    <table class="formats">
+      <thead><tr><th>From</th><th>Colour</th><th>What to know</th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="ext">.step .stp</td><td>usually</td>
+          <td>The best thing to export from CAD. Real curved surfaces, so the roundness is
+            decided here rather than in your CAD program. Colour comes through if your
+            assembly had colours assigned.</td>
+        </tr>
+        <tr>
+          <td class="ext">.iges .igs</td><td>rarely</td>
+          <td>Older than STEP and messier. Works, but export STEP instead if you can.</td>
+        </tr>
+        <tr>
+          <td class="ext">.brep</td><td class="no">no</td>
+          <td>OpenCascade's own format. Geometry only.</td>
+        </tr>
+        <tr>
+          <td class="ext">.stl</td><td class="no">never</td>
+          <td>STL has no way to store colour &mdash; not a setting, the format simply has no
+            field for it. Your robot will come out plain grey. If you want colour, go back
+            and export STEP instead.</td>
+        </tr>
+        <tr>
+          <td class="ext">.obj</td><td>with .mtl</td>
+          <td>Colour lives in a separate .mtl file. Drop the .obj and the .mtl in together
+            or it will be grey.</td>
+        </tr>
+        <tr>
+          <td class="ext">.ply</td><td>usually</td>
+          <td>What most photogrammetry apps produce. Colour is stored per point, and it
+            comes through.</td>
+        </tr>
+        <tr>
+          <td class="ext">.fbx .dae .3mf</td><td>usually</td>
+          <td>Colour comes through. Textures only if you drop the image files in alongside.</td>
+        </tr>
+        <tr>
+          <td class="ext">.gltf</td><td>yes</td>
+          <td>Already the right kind of file, just in its unpacked form. This bundles it
+            into a single .glb.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <details class="more">
+      <summary>Why the file gets glued into one piece</summary>
+      <p>A CAD assembly is hundreds of separate parts, and a browser has to issue one drawing
+      command per part, every single frame. That count &mdash; not the triangles &mdash; is
+      what makes a robot stutter. One model in this archive arrived with
+      <b>206,732 separate pieces</b> and crawled on a school laptop even after the triangles
+      were cut by thirty times.</p>
+      <p>So this page welds parts that share a colour into one piece on the way out. The robot
+      looks identical and nothing is lost, but the browser goes from hundreds of drawing
+      commands to a handful. It is the single biggest thing you can do for how the model
+      feels to spin around.</p>
+    </details>
+  </section>
+
+  <footer>
+    <div class="row">
+      <a href="index.html">Archive</a>
+      <a href="submit.html">Submit a robot</a>
+      <a href="compress.html">Compress a model</a>
+      <a href="convert.html">Convert a CAD file</a>
+      <a href="about.html">About this project</a>
+      <a href="contact.html">Contact</a>
+    </div>
+  </footer>
+</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls }   from "three/addons/controls/OrbitControls.js";
+import { GLTFExporter }    from "three/addons/exporters/GLTFExporter.js";
+import { GLTFLoader }      from "three/addons/loaders/GLTFLoader.js";
+import { STLLoader }       from "three/addons/loaders/STLLoader.js";
+import { OBJLoader }       from "three/addons/loaders/OBJLoader.js";
+import { MTLLoader }       from "three/addons/loaders/MTLLoader.js";
+import { PLYLoader }       from "three/addons/loaders/PLYLoader.js";
+import { FBXLoader }       from "three/addons/loaders/FBXLoader.js";
+import { ThreeMFLoader }   from "three/addons/loaders/3MFLoader.js";
+import { ColladaLoader }   from "three/addons/loaders/ColladaLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import * as BufferGeometryUtils from "three/addons/utils/BufferGeometryUtils.js";
+
+const $   = id => document.getElementById(id);
+const MB  = 1048576;
+const fmt = n => n.toLocaleString();
+const mb  = b => b >= MB ? (b/MB).toFixed(1) + " MB" : Math.round(b/1024) + " KB";
+const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+
+/* Unpainted aluminium, so a colourless STL doesn't come out looking broken. */
+const DEFAULT_COLOUR = 0xB4BAB8;
+
+/* Above this many drawing commands a model starts to feel sticky on a school
+   laptop. Same number the compress page uses. */
+const DRAW_BUDGET = 3000;
+
+/* OpenCascade decides how finely to chop up a curved surface. linearDeflection
+   is a fraction of the model's bounding box, so it scales with the robot. */
+const QUALITY = [
+  { label: "Rougher",  lin: 0.004,  ang: 0.7, note: "fastest, and fine for a robot made mostly of flat metal" },
+  { label: "Normal",   lin: 0.0015, ang: 0.4, note: "recommended — curves look round, file stays sensible" },
+  { label: "Smoother", lin: 0.0005, ang: 0.2, note: "for parts with fine curved detail. Slow, and the file gets big" },
+];
+
+const OCCT_BASE = "https://cdn.jsdelivr.net/npm/occt-import-js@0.0.23/dist/";
+const BREP_EXT  = ["step", "stp", "iges", "igs", "brep"];
+
+let files = [], mainFile = null, ext = "";
+let convertedScene = null;         // metre-scale, before the unit choice is applied
+let outBlob = null, outName = "robot.glb";
+let lastStats = null;
+
+/* ---------------- file intake ---------------- */
+const drop = $("drop");
+["dragenter","dragover"].forEach(e => drop.addEventListener(e, ev => {
+  ev.preventDefault(); drop.classList.add("over");
+}));
+["dragleave","drop"].forEach(e => drop.addEventListener(e, ev => {
+  ev.preventDefault(); drop.classList.remove("over");
+}));
+drop.addEventListener("drop", ev => {
+  ev.preventDefault();
+  const list = [...(ev.dataTransfer.files || [])];
+  if (list.length) accept(list);
+});
+$("pick").addEventListener("click", () => {
+  const i = document.createElement("input");
+  i.type = "file"; i.multiple = true;
+  i.accept = ".step,.stp,.iges,.igs,.brep,.stl,.obj,.mtl,.ply,.fbx,.3mf,.dae,.gltf,.bin,"
+           + ".png,.jpg,.jpeg";
+  i.onchange = () => i.files.length && accept([...i.files]);
+  i.click();
+});
+$("reset").addEventListener("click",  () => location.reload());
+$("reset2").addEventListener("click", () => location.reload());
+
+const extOf = f => (f.name.split(".").pop() || "").toLowerCase();
+
+/* Extensions that are a model in their own right, as opposed to something a
+   model refers to (.mtl, .bin, texture images). */
+const MODEL_EXT = [...BREP_EXT, "stl", "obj", "ply", "fbx", "3mf", "dae", "gltf", "glb"];
+
+function accept(list){
+  const model = list.find(f => MODEL_EXT.includes(extOf(f)));
+  if (!model){
+    alert("I couldn't find a 3D model in that. Look for a file ending in .step, .stl, "
+        + ".obj, .ply, .fbx, .3mf, .dae or .gltf.");
+    return;
+  }
+  files    = list;
+  mainFile = model;
+  ext      = extOf(model);
+  outName  = model.name.replace(/\.[^.]+$/, "") + ".glb";
+
+  $("filewarn").hidden = true;
+  if (model.size === 0){
+    warn("That file is empty — zero bytes. Something went wrong when it was saved or "
+       + "copied. Export it from your CAD program again.");
+  } else if (ext === "glb"){
+    warn("That is already a .glb — nothing to convert. If it is too big for the "
+       + "archive, run it through <a href=\"compress.html\">Compress a model</a> instead.");
+  } else if (ext === "stl"){
+    warn("Heads up: STL files carry no colour at all, so this will come out plain grey. "
+       + "That is the format, not a setting. If you want the real colours, go back to "
+       + "your CAD program and export a .step instead.");
+  } else if (ext === "obj" && !list.some(f => extOf(f) === "mtl")){
+    warn("No .mtl file came with this .obj, so the colours are missing. Drop the .obj and "
+       + "its .mtl in together if you want them.");
+  } else if (ext === "iges" || ext === "igs"){
+    warn("IGES works, but it is an older format and often loses colour and part names. "
+       + "If your CAD program can export .step, that will give a better result.");
+  }
+
+  const extras = list.filter(f => f !== model).map(f => f.name);
+  stat($("instats"), [
+    ["File",    model.name.length > 24 ? model.name.slice(0, 22) + "…" : model.name],
+    ["Kind",    "." + ext],
+    ["Size",    mb(model.size)],
+    ["Also dropped", extras.length ? extras.length + " file" + (extras.length > 1 ? "s" : "") : "nothing"],
+  ]);
+
+  const isBrep = BREP_EXT.includes(ext);
+  $("stepctl").hidden = !isBrep;
+  if (isBrep && model.size > 60 * MB)
+    warn("This is a big STEP file. It will work, but the page will sit frozen for a minute "
+       + "or two while OpenCascade chews through it. That is normal — don't close the tab.");
+
+  $("go").disabled = (ext === "glb" || model.size === 0);
+  $("info").hidden = false;
+  $("table").hidden = true;
+  showQuality();
+  scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function warn(html){
+  $("filewarn").innerHTML = html;
+  $("filewarn").hidden = false;
+}
+
+function stat(dl, rows){
+  dl.innerHTML = rows.map(([k, v, bad]) =>
+    `<div><dt>${k}</dt><dd class="${bad ? "warn" : ""}">${v}</dd></div>`).join("");
+}
+
+/* ---------------- log ---------------- */
+function log(msg, cls){
+  const el = $("log");
+  el.hidden = false;
+  const line = document.createElement("div");
+  if (cls) line.className = cls;
+  line.textContent = msg;
+  el.appendChild(line);
+  el.scrollTop = el.scrollHeight;
+}
+
+/* ---------------- quality slider ---------------- */
+function showQuality(){
+  const q = QUALITY[Number($("quality").value)];
+  $("qualityval").innerHTML = `<b>${q.label}</b>`;
+  $("qualityhint").textContent = q.note + ".";
+}
+$("quality").addEventListener("input", showQuality);
+
+/* ---------------- STEP / IGES / BREP, via OpenCascade ---------------- */
+let occtPromise = null;
+function loadOcct(){
+  if (occtPromise) return occtPromise;
+  occtPromise = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = OCCT_BASE + "occt-import-js.js";
+    s.onload = () => {
+      if (typeof occtimportjs !== "function")
+        return reject(new Error("The OpenCascade library loaded but didn't start up."));
+      /* Point it at the CDN for its .wasm as well. Emscripten works this out from
+         the script URL on its own, but being explicit costs nothing. */
+      occtimportjs({ locateFile: f => OCCT_BASE + f }).then(resolve, reject);
+    };
+    s.onerror = () => reject(new Error(
+      "Couldn't download the OpenCascade library. Check your internet connection — "
+      + "it is about 8 MB and only needed for STEP and IGES files."));
+    document.head.appendChild(s);
+  });
+  return occtPromise;
+}
+
+/* Turn occt's JSON into three.js meshes.
+
+   Everything becomes one material with per-vertex colours rather than one
+   material per solid. That is deliberate: identical materials are what lets
+   the merge step below collapse the whole assembly into a single drawing
+   command, which is the thing that actually decides whether the robot spins
+   smoothly in a browser. */
+function occtToScene(result){
+  const group = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true, metalness: 0.15, roughness: 0.55, side: THREE.DoubleSide,
+  });
+  const fallback = new THREE.Color(DEFAULT_COLOUR).convertSRGBToLinear();
+
+  for (const m of result.meshes){
+    const pos = new Float32Array(m.attributes.position.array);
+    let geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    if (m.attributes.normal)
+      geom.setAttribute("normal",
+        new THREE.BufferAttribute(new Float32Array(m.attributes.normal.array), 3));
+    if (m.index)
+      geom.setIndex(new THREE.BufferAttribute(new Uint32Array(m.index.array), 1));
+    if (!m.attributes.normal) geom.computeVertexNormals();
+
+    /* Per-face colours only exist in some STEP exports. When they differ the
+       geometry has to be un-indexed first, or a vertex shared between two
+       faces would blend the two colours together. */
+    const faces = (m.brep_faces || []).filter(f => f.color);
+    const many  = faces.length > 1 &&
+      faces.some(f => f.color.join() !== faces[0].color.join());
+    if (many && geom.index) geom = geom.toNonIndexed();
+
+    const n = geom.getAttribute("position").count;
+    const col = new Float32Array(n * 3);
+    const base = m.color
+      ? new THREE.Color(m.color[0], m.color[1], m.color[2]).convertSRGBToLinear()
+      : fallback;
+    for (let i = 0; i < n; i++){ col[i*3] = base.r; col[i*3+1] = base.g; col[i*3+2] = base.b; }
+
+    if (many){
+      /* first/last are triangle indices into the un-indexed vertex stream. */
+      for (const f of faces){
+        const c = new THREE.Color(f.color[0], f.color[1], f.color[2]).convertSRGBToLinear();
+        for (let t = f.first; t <= f.last; t++){
+          for (let v = 0; v < 3; v++){
+            const i = t * 3 + v;
+            if (i >= n) break;
+            col[i*3] = c.r; col[i*3+1] = c.g; col[i*3+2] = c.b;
+          }
+        }
+      }
+    }
+    geom.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    group.add(new THREE.Mesh(geom, mat));
+  }
+  return group;
+}
+
+/* ---------------- mesh formats, via the three.js loaders ---------------- */
+
+/* Models refer to their textures and material files by plain filename. Any
+   extra file dropped in gets a blob URL, and the loading manager swaps the
+   name for that URL when the loader asks for it. That makes .obj + .mtl,
+   Collada textures and 3MF thumbnails all work without anything going online. */
+function makeManager(){
+  const urls = new Map();
+  for (const f of files) urls.set(f.name.toLowerCase(), URL.createObjectURL(f));
+  const mgr = new THREE.LoadingManager();
+  mgr.setURLModifier(url => {
+    const name = decodeURIComponent(url.split("/").pop().split("?")[0]).toLowerCase();
+    return urls.get(name) || url;
+  });
+  mgr.dispose = () => urls.forEach(u => URL.revokeObjectURL(u));
+  return mgr;
+}
+
+async function loadMesh(){
+  const mgr = makeManager();
+  const buf = await mainFile.arrayBuffer();
+  const url = URL.createObjectURL(mainFile);
+  try {
+    switch (ext){
+      case "stl": {
+        const g = new STLLoader().parse(buf);
+        if (!g.getAttribute("normal")) g.computeVertexNormals();
+        const hasColour = !!g.getAttribute("color");
+        return new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+          color: hasColour ? 0xffffff : DEFAULT_COLOUR, vertexColors: hasColour,
+          metalness: 0.15, roughness: 0.55,
+        }));
+      }
+      case "ply": {
+        const g = new PLYLoader().parse(buf);
+        if (!g.getAttribute("normal")) g.computeVertexNormals();
+        const hasColour = !!g.getAttribute("color");
+        return new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+          color: hasColour ? 0xffffff : DEFAULT_COLOUR, vertexColors: hasColour,
+          metalness: 0.05, roughness: 0.85,
+        }));
+      }
+      case "obj": {
+        const loader = new OBJLoader(mgr);
+        const mtl = files.find(f => extOf(f) === "mtl");
+        if (mtl){
+          const mats = new MTLLoader(mgr).parse(await mtl.text(), "");
+          mats.preload();
+          loader.setMaterials(mats);
+        }
+        return loader.parse(new TextDecoder().decode(buf));
+      }
+      case "fbx": return new FBXLoader(mgr).parse(buf, "");
+      case "3mf": return new ThreeMFLoader(mgr).parse(buf);
+      case "dae": return new ColladaLoader(mgr).parse(new TextDecoder().decode(buf), "").scene;
+      case "gltf": {
+        const gltf = await new GLTFLoader(mgr).loadAsync(url);
+        return gltf.scene;
+      }
+      default: throw new Error("I don't know how to read a ." + ext + " file.");
+    }
+  } catch (err){
+    /* The loaders throw whatever went wrong deep inside them — "Offset is
+       outside the bounds of the DataView" and the like. Nobody can act on
+       that, so say what it actually means. */
+    console.error(err);
+    throw new Error("That ." + ext + " file couldn't be read. It is either damaged, "
+      + "empty, or not really a ." + ext + " file despite the name. Try exporting it "
+      + "from your CAD program again.");
+  } finally {
+    URL.revokeObjectURL(url);
+    setTimeout(() => mgr.dispose(), 30_000);   // loaders may still be fetching textures
+  }
+}
+
+/* ---------------- merging: the part that decides how it feels ---------------- */
+
+/* Two meshes can only be welded together if they will be drawn the same way,
+   so they are bucketed by everything that affects that. */
+function materialKey(m){
+  return [
+    m.isMeshStandardMaterial ? "std" : m.type,
+    m.color ? m.color.getHexString() : "-",
+    m.vertexColors ? "vc" : "-",
+    m.map ? (m.map.uuid) : "-",
+    m.transparent ? "t" + m.opacity.toFixed(2) : "-",
+    m.side,
+    (m.metalness ?? 0).toFixed(2),
+    (m.roughness ?? 1).toFixed(2),
+  ].join("|");
+}
+
+/* mergeGeometries refuses to run unless every geometry has the same attributes,
+   in the same form. This trims each one down to the agreed set. */
+function conform(geom, want){
+  const g = new THREE.BufferGeometry();
+  const n = geom.getAttribute("position").count;
+  g.setAttribute("position", geom.getAttribute("position").clone());
+  if (want.normal){
+    g.setAttribute("normal", geom.getAttribute("normal")
+      ? geom.getAttribute("normal").clone()
+      : new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  }
+  if (want.uv){
+    g.setAttribute("uv", geom.getAttribute("uv")
+      ? geom.getAttribute("uv").clone()
+      : new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  }
+  if (want.color){
+    const c = geom.getAttribute("color");
+    if (c && c.itemSize === 3) g.setAttribute("color", c.clone());
+    else {
+      const arr = new Float32Array(n * 3);
+      if (c && c.itemSize === 4) for (let i = 0; i < n; i++){
+        arr[i*3] = c.getX(i); arr[i*3+1] = c.getY(i); arr[i*3+2] = c.getZ(i);
+      } else arr.fill(1);
+      g.setAttribute("color", new THREE.BufferAttribute(arr, 3));
+    }
+  }
+  /* Indexed and non-indexed geometry can't be merged with each other. Adding a
+     plain running index is cheaper than un-indexing everything, which would
+     multiply the vertex count. */
+  if (geom.index) g.setIndex(geom.index.clone());
+  else {
+    const idx = n > 65535 ? new Uint32Array(n) : new Uint16Array(n);
+    for (let i = 0; i < n; i++) idx[i] = i;
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+  }
+  return g;
+}
+
+function mergeScene(root){
+  root.updateMatrixWorld(true);
+
+  const buckets = new Map();
+  let partsIn = 0;
+  root.traverse(o => {
+    if (!o.isMesh || !o.geometry || !o.geometry.getAttribute("position")) return;
+    /* Groups only mean separate materials when the mesh actually carries an
+       array of them. Plenty of geometry (three's own BoxGeometry, most FBX)
+       has six groups and one material, and three.js draws that in a single
+       call — splitting it here would fragment it for nothing, and would
+       count six parts where the browser sees one. */
+    const multi  = Array.isArray(o.material) && o.material.length > 1;
+    const mats   = Array.isArray(o.material) ? o.material : [o.material];
+    const groups = multi && o.geometry.groups && o.geometry.groups.length
+      ? o.geometry.groups : [{ start: 0, count: Infinity, materialIndex: 0 }];
+
+    for (const gr of groups){
+      const mat = mats[gr.materialIndex ?? 0] || mats[0];
+      if (!mat) continue;
+      partsIn++;
+      /* A geometry genuinely split across several materials gets sliced up so
+         each slice joins the right bucket. */
+      let geom = o.geometry.clone();
+      geom.clearGroups();
+      if (groups.length > 1 && gr.count !== Infinity){
+        /* A group is a run of *index* entries. Non-indexed geometry has to be
+           given a running index before it can be sliced, or the slice silently
+           keeps the whole mesh and every group duplicates it. */
+        if (!geom.index){
+          const n = geom.getAttribute("position").count;
+          const idx = n > 65535 ? new Uint32Array(n) : new Uint16Array(n);
+          for (let i = 0; i < n; i++) idx[i] = i;
+          geom.setIndex(new THREE.BufferAttribute(idx, 1));
+        }
+        const slice = geom.index.array.slice(gr.start, gr.start + gr.count);
+        geom.setIndex(new THREE.BufferAttribute(slice, 1));
+      }
+      geom.applyMatrix4(o.matrixWorld);
+      if (!geom.getAttribute("normal")) geom.computeVertexNormals();
+
+      const key = materialKey(mat);
+      if (!buckets.has(key)) buckets.set(key, { mat, geoms: [] });
+      buckets.get(key).geoms.push(geom);
+    }
+  });
+
+  if (!partsIn) throw new Error("There was no geometry in that file — nothing to convert.");
+
+  const out = new THREE.Group();
+  for (const { mat, geoms } of buckets.values()){
+    const want = {
+      normal: true,
+      uv:     !!mat.map,
+      color:  !!mat.vertexColors,
+    };
+    const conformed = geoms.map(g => conform(g, want));
+    let merged;
+    try {
+      merged = conformed.length === 1
+        ? conformed[0]
+        : BufferGeometryUtils.mergeGeometries(conformed, false);
+    } catch (e){
+      merged = null;
+    }
+    if (merged){
+      out.add(new THREE.Mesh(merged, cleanMaterial(mat, want)));
+    } else {
+      /* Very rare. Better a model with more drawing commands than no model. */
+      for (const g of conformed) out.add(new THREE.Mesh(g, cleanMaterial(mat, want)));
+    }
+    geoms.forEach(g => g.dispose());
+  }
+  return { scene: out, partsIn, partsOut: out.children.length };
+}
+
+/* The exported file should carry a physically sensible material, whatever the
+   source format happened to use. */
+function cleanMaterial(src, want){
+  const m = new THREE.MeshStandardMaterial({
+    color:        src.color ? src.color.clone() : new THREE.Color(DEFAULT_COLOUR),
+    vertexColors: !!want.color,
+    map:          want.uv ? (src.map || null) : null,
+    metalness:    src.metalness ?? 0.15,
+    roughness:    src.roughness ?? 0.55,
+    side:         src.side ?? THREE.FrontSide,
+    transparent:  !!src.transparent,
+    opacity:      src.opacity ?? 1,
+    name:         src.name || "",
+  });
+  /* Formats like OBJ and FBX often arrive fully metallic with no environment
+     to reflect, which renders as near-black. Nudge it back to something that
+     looks like machined aluminium. */
+  if (m.metalness > 0.9 && !m.map) m.metalness = 0.3;
+  return m;
+}
+
+function countTris(root){
+  let t = 0;
+  root.traverse(o => {
+    if (!o.isMesh || !o.geometry) return;
+    const g = o.geometry;
+    t += g.index ? g.index.count / 3 : g.getAttribute("position").count / 3;
+  });
+  return Math.round(t);
+}
+
+/* ---------------- the run ---------------- */
+$("go").addEventListener("click", async () => {
+  $("go").disabled = true;
+  $("log").innerHTML = "";
+  $("result").textContent = "";
+  try {
+    let loaded;
+    if (BREP_EXT.includes(ext)){
+      log("Fetching OpenCascade (about 8 MB, the first time only)…");
+      await frame();
+      const occt = await loadOcct();
+
+      log("Reading the file…");
+      await frame();
+      const bytes = new Uint8Array(await mainFile.arrayBuffer());
+      const q = QUALITY[Number($("quality").value)];
+      const params = {
+        linearUnit: "meter",              // .glb is measured in metres
+        linearDeflectionType: "bounding_box_ratio",
+        linearDeflection: q.lin,
+        angularDeflection: q.ang,
+      };
+
+      log("Chopping the curved surfaces into triangles. The page will sit still "
+        + "for a while — that is it working.");
+      await frame();
+      const t0 = performance.now();
+      const result = ext === "brep" ? occt.ReadBrepFile(bytes, params)
+                   : (ext === "step" || ext === "stp") ? occt.ReadStepFile(bytes, params)
+                   : occt.ReadIgesFile(bytes, params);
+      if (!result || !result.success || !result.meshes || !result.meshes.length)
+        throw new Error("OpenCascade couldn't read that file. If it came out of a CAD "
+          + "program, try exporting it again as STEP AP214 or AP242.");
+      log(`Read ${fmt(result.meshes.length)} solids in `
+        + `${((performance.now() - t0)/1000).toFixed(1)}s.`, "ok");
+      await frame();
+      loaded = occtToScene(result);
+    } else {
+      log("Reading the file…");
+      await frame();
+      loaded = await loadMesh();
+      log("Read it.", "ok");
+      await frame();
+    }
+
+    log("Welding parts that share a colour into single pieces…");
+    await frame();
+    const { scene, partsIn, partsOut } = mergeScene(loaded);
+    const tris = countTris(scene);
+    log(`${fmt(partsIn)} separate pieces became ${fmt(partsOut)}.`, "ok");
+
+    convertedScene = scene;
+    lastStats = { tris, partsIn, partsOut };
+
+    /* Written out once at metre scale; the unit dropdown rewrites it if the
+       guess was wrong. */
+    guessUnits(scene);
+    await writeOut();
+
+    $("drop").hidden = true;
+    $("privacy").hidden = true;
+    $("info").hidden = true;
+    $("out").hidden = false;
+    scrollTo({ top: 0, behavior: "smooth" });
+    preview();
+  } catch (err){
+    log("That didn't work.", "bad");
+    log(err.message || String(err), "bad");
+    if (BREP_EXT.includes(ext))
+      log("If the file is very large, try the 'Rougher' setting — running out of "
+        + "memory is the usual cause.");
+  } finally {
+    $("go").disabled = false;
+  }
+});
+
+/* ---------------- units ---------------- */
+
+/* STEP and IGES record their own unit in the file header, and OpenCascade is
+   asked above to hand everything back in metres, so those arrive correctly
+   sized and the dropdown only needs to confirm it. A .gltf is defined as
+   metres. Everything else — STL, OBJ, PLY, BREP — is bare numbers with no
+   unit attached anywhere, and has to be guessed at. */
+const UNITS_KNOWN = ["step", "stp", "iges", "igs", "gltf"];
+
+/* A competition robot is somewhere between 25 and 65 cm across. Whichever unit
+   lands the model nearest that is almost certainly the right one. */
+function guessUnits(scene){
+  let best = "1";
+  if (!UNITS_KNOWN.includes(ext)){
+    const size = new THREE.Box3().setFromObject(scene).getSize(new THREE.Vector3());
+    const span = Math.max(size.x, size.y, size.z);
+    let bestErr = Infinity;
+    for (const [value, k] of [["1",1],["0.0254",0.0254],["0.01",0.01],["0.001",0.001]]){
+      const err = Math.abs(Math.log((span * k) / 0.45));   // 45 cm, a typical robot
+      if (err < bestErr){ bestErr = err; best = value; }
+    }
+  }
+  $("units").value = best;
+  $("units").dataset.guess = best;
+  $("unithint").innerHTML = UNITS_KNOWN.includes(ext)
+    ? "A ." + ext + " file records its own units, so this has already been worked out from "
+      + "the file and should be right. Check the numbers against your real robot anyway "
+      + "— if they are wrong, the export was, and you can override it here."
+    : "A ." + ext + " file stores plain numbers with no units attached anywhere, so the "
+      + "scale has to be guessed. Check these against your real robot; if they are wildly "
+      + "off, pick a different unit and the file will be rewritten.";
+}
+
+/* A robot measured in the wrong unit can come out at 0.008 in or 800 in, and
+   "0.0 x 0.0 x 0.0" tells nobody anything. Keep enough digits to stay useful. */
+function dim(v){
+  const a = Math.abs(v);
+  return v.toFixed(a >= 100 ? 0 : a >= 10 ? 1 : a >= 1 ? 2 : a >= 0.01 ? 3 : 5);
+}
+
+function scaleFactor(){
+  return Number($("units").value) || 1;
+}
+
+$("units").addEventListener("change", async () => { await writeOut(); preview(); });
+
+async function writeOut(){
+  /* The scale goes on the model itself rather than on a wrapper it gets moved
+     into and out of. Re-parenting would fight with the preview, which holds
+     the same object. glTF stores the node transform, so this is exported. */
+  const k = scaleFactor();
+  convertedScene.scale.setScalar(k);
+  convertedScene.updateMatrixWorld(true);
+
+  const bytes = await new Promise((resolve, reject) => {
+    new GLTFExporter().parse(convertedScene, resolve, reject, {
+      binary: true, onlyVisible: true, maxTextureSize: 4096,
+    });
+  });
+  outBlob = new Blob([bytes], { type: "model/gltf-binary" });
+
+  /* The object is scaled, so its world box is already in metres. */
+  const size = new THREE.Box3().setFromObject(convertedScene).getSize(new THREE.Vector3());
+  const dims = [size.x, size.y, size.z].map(v => v / 0.0254);
+  const cm   = [size.x, size.y, size.z].map(v => v * 100);
+  const span = Math.max(...dims);
+  const odd  = span < 4 || span > 60;
+  $("sizeout").innerHTML =
+    `<b>${dims.map(dim).join(" × ")} in</b>`
+    + ` &nbsp;(${cm.map(dim).join(" × ")} cm)`
+    + (odd ? ` <span class="flag">— that doesn't look like a robot. Try another unit.</span>` : "");
+
+  stat($("outstats"), [
+    ["Size",            mb(outBlob.size)],
+    ["Detail",          fmt(lastStats.tris) + " triangles"],
+    ["Pieces before",   fmt(lastStats.partsIn)],
+    ["Pieces after",    fmt(lastStats.partsOut), lastStats.partsOut > DRAW_BUDGET],
+  ]);
+
+  $("result").innerHTML = `<b>${mb(outBlob.size)}</b> · ${fmt(lastStats.tris)} triangles`;
+
+  const n = $("nextstep");
+  if (outBlob.size > 12 * MB || lastStats.tris > 400_000){
+    n.innerHTML = "This is still on the heavy side for a web page. Run it through "
+      + "<a href=\"compress.html\">Compress a model</a> before you submit it — "
+      + "it will usually come out ten times smaller and look the same.";
+    n.hidden = false;
+  } else {
+    n.innerHTML = "Good size for the web. You can submit this as it is — "
+      + "<a href=\"submit.html\">submit a robot</a>.";
+    n.hidden = false;
+  }
+}
+
+$("download").addEventListener("click", () => {
+  if (!outBlob) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(outBlob);
+  a.download = outName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+});
+
+/* ---------------- preview ---------------- */
+let renderer, scene3, camera, controls, shown;
+function initView(){
+  const canvas = $("view");
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  scene3 = new THREE.Scene();
+  scene3.background = new THREE.Color(0x151B1E);
+  /* Metallic CAD materials reflect their surroundings. With nothing to reflect
+     they render almost black, so the scene needs an environment map even
+     though nothing here is visibly a room. */
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene3.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  camera = new THREE.PerspectiveCamera(38, 2, .001, 5000);
+  controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.autoRotate = true;
+  controls.autoRotateSpeed = .7;
+  canvas.addEventListener("pointerdown", () => controls.autoRotate = false);
+  scene3.add(new THREE.HemisphereLight(0xdfe6e8, 0x2a3134, .5));
+  const key = new THREE.DirectionalLight(0xffffff, 1.1);
+  key.position.set(4, 8, 5); scene3.add(key);
+  const rim = new THREE.DirectionalLight(0x8fb4d6, .5);
+  rim.position.set(-5, 3, -4); scene3.add(rim);
+  (function loop(){ requestAnimationFrame(loop); controls.update(); renderer.render(scene3, camera); })();
+}
+
+function preview(){
+  if (!convertedScene) return;
+  if (!renderer) initView();
+  if (shown) scene3.remove(shown);
+  shown = convertedScene;
+  scene3.add(shown);
+
+  const box  = new THREE.Box3().setFromObject(shown);
+  const size = box.getSize(new THREE.Vector3());
+  const c    = box.getCenter(new THREE.Vector3());
+  const r    = 0.5 * size.length() || 1;
+  const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov) / 2) * 0.9;
+  camera.near = r / 200; camera.far = r * 200;
+  camera.position.copy(c).add(new THREE.Vector3(0.6, 0.4, 0.7).normalize().multiplyScalar(dist));
+  camera.updateProjectionMatrix();
+  controls.target.copy(c);
+  controls.update();
+  resize();
+}
+
+function resize(){
+  if (!renderer) return;
+  const c = $("view");
+  renderer.setSize(c.clientWidth, c.clientHeight, false);
+  camera.aspect = c.clientWidth / c.clientHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize);
+
+showQuality();
+</script>
+</body>
+</html>

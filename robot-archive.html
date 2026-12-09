@@ -383,7 +383,7 @@ footer .row{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px}
           <a role="menuitem" href="submit.html">Submit a robot</a>
           <div class="menusep"></div>
           <a role="menuitem" href="compress.html">Compress a model</a>
-          <!-- convert.html goes here when it exists -->
+          <a role="menuitem" href="convert.html">Convert a CAD file</a>
           <div class="menusep"></div>
           <a role="menuitem" href="about.html">About this project</a>
           <a role="menuitem" href="contact.html">Contact</a>
@@ -469,6 +469,7 @@ footer .row{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px}
       <a href="index.html">Archive</a>
       <a href="submit.html">Submit a robot</a>
       <a href="compress.html">Compress a model</a>
+      <a href="convert.html">Convert a CAD file</a>
       <a href="about.html">About this project</a>
       <a href="contact.html">Contact</a>
     </div>
@@ -492,6 +493,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 window.__ARCHIVE_OK__ = true;
 const el = id => document.getElementById(id);
@@ -572,22 +574,119 @@ const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 pmrem.dispose();
 
-function tileTexture(){
+/* ---------------- the field ----------------
+   The two programs play on visibly different fields, and getting the
+   proportions right makes the program readable at a glance:
+
+     VEX IQ      6' x 8', forty-eight 1-foot near-white plastic tiles with a
+                 fine moulded texture, black lines along every tile seam
+     V5 / VEX U  12' x 12', thirty-six 2-foot grey foam tiles, no markings
+
+   Models are normalised to 2.2 units, so tile size is expressed as a
+   fraction of a robot: an 11-inch IQ robot is most of a 1-foot tile, an
+   18-inch V5 robot is about three quarters of a 2-foot tile.            */
+
+const FIELDS = {
+  "VEX IQ": { tilesX: 8, tilesZ: 6, robotTiles: 0.92, iq: true,
+              tile: "#F1F2F1", grout: "#1E2224", mark: "#C9CCCA" },
+  "VEX V5": { tilesX: 6, tilesZ: 6, robotTiles: 0.75, iq: false,
+              tile: "#6E7070", grout: "#7A7C7C", mark: null },
+  "VEX U":  { tilesX: 6, tilesZ: 6, robotTiles: 1.00, iq: false,
+              tile: "#6E7070", grout: "#7A7C7C", mark: null },
+};
+const DEFAULT_FIELD = FIELDS["VEX V5"];
+
+/* One canvas = one tile, so the texture repeats once per tile. */
+function tileTexture(spec){
+  const S = 256;
   const c = document.createElement("canvas");
-  c.width = c.height = 512;
+  c.width = c.height = S;
   const x = c.getContext("2d");
-  x.fillStyle = "#8E9895"; x.fillRect(0,0,512,512);
-  for (let i=0;i<4;i++) for (let j=0;j<4;j++){
-    const s = 128, p = 5;
-    x.fillStyle = ["#9AA4A2","#95A09D","#9EA8A5","#929C9A"][(i+j)%4];
-    x.fillRect(i*s+p, j*s+p, s-p*2, s-p*2);
+
+  if (spec.iq){
+    /* The black line sits on the seam, so each tile draws half of it on
+       every edge and neighbouring tiles complete it. 1 inch of a 12 inch
+       tile, halved. */
+    const line = Math.round(S / 24);
+    x.fillStyle = spec.grout; x.fillRect(0, 0, S, S);
+    x.fillStyle = spec.tile;
+    x.fillRect(line, line, S - line*2, S - line*2);
+
+    /* the fine moulded texture across the face of each tile */
+    x.fillStyle = spec.mark;
+    const step = Math.round((S - line*2) / 14);
+    for (let i = line + step/2; i < S - line; i += step)
+      for (let j = line + step/2; j < S - line; j += step)
+        x.fillRect(Math.round(i) - 1, Math.round(j) - 1, 2, 2);
+  } else {
+    /* Foam tiles do interlock, but on a real field the seam is only just
+       visible — a faint lighter line, not a drawn-on puzzle edge. */
+    x.fillStyle = spec.tile; x.fillRect(0, 0, S, S);
+    x.strokeStyle = spec.grout;
+    x.lineWidth = Math.max(1, S * 0.006);
+    x.globalAlpha = 0.55;
+    x.strokeRect(0.5, 0.5, S - 1, S - 1);
+    x.globalAlpha = 1;
+
+    /* the faint speckle of EVA foam */
+    x.fillStyle = "#000";
+    x.globalAlpha = 0.05;
+    for (let i = 0; i < 260; i++)
+      x.fillRect(Math.random()*S, Math.random()*S, 1.5, 1.5);
+    x.globalAlpha = 1;
   }
+
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(2,2);
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy?.() ?? 1;
   return t;
 }
+
+/* Swap the floor to match the program of the robot being shown. */
+let fieldNow = null;
+function setField(program){
+  const spec = FIELDS[program] || DEFAULT_FIELD;
+  if (fieldNow === spec) return;
+  fieldNow = spec;
+
+  const tile = 2.2 / spec.robotTiles;              // one tile, in scene units
+  const w = spec.tilesX * tile, d = spec.tilesZ * tile;
+
+  floor.geometry.dispose();
+  floor.geometry = new THREE.PlaneGeometry(w, d);
+  floor.material.map?.dispose();
+  const tex = tileTexture(spec);
+  tex.repeat.set(spec.tilesX, spec.tilesZ);
+  floor.material.map = tex;
+  floor.material.needsUpdate = true;
+
+  /* The perimeter wall. Mostly out of frame, but it closes the space and
+     stops the field reading as an infinite plane. */
+  wall.geometry.dispose();
+  const wallH = spec.iq ? tile * 0.21 : tile * 0.5;
+  wall.geometry = wallGeometry(w, d, wallH);
+  /* roughly 2-inch squares, expressed against the tile size */
+  placeCheckers(w, d, wallH, tile / (spec.iq ? 6 : 12));
+  scene.fog.near = Math.max(w, d) * 0.55;
+  scene.fog.far  = Math.max(w, d) * 1.35;
+  needsRender = true;
+}
+
+/* Four thin boxes around the edge, as one geometry. */
+function wallGeometry(w, d, h){
+  const t = 0.06;
+  const parts = [
+    new THREE.BoxGeometry(w + t*2, h, t).translate(0, h/2, -d/2 - t/2),
+    new THREE.BoxGeometry(w + t*2, h, t).translate(0, h/2,  d/2 + t/2),
+    new THREE.BoxGeometry(t, h, d).translate(-w/2 - t/2, h/2, 0),
+    new THREE.BoxGeometry(t, h, d).translate( w/2 + t/2, h/2, 0),
+  ];
+  const merged = mergeGeometries(parts);
+  parts.forEach(p => p.dispose());
+  return merged;
+}
+
 /* A soft dark patch under the model. Real shadow mapping gets switched off on
    heavy models to keep them interactive, and without any contact cue a robot
    reads as floating even when it's sitting on the floor. */
@@ -618,12 +717,73 @@ contact.visible = false;
 scene.add(contact);
 
 const floor = new THREE.Mesh(
-  new THREE.PlaneGeometry(16,16),
-  new THREE.MeshStandardMaterial({map:tileTexture(), roughness:.94, metalness:0})
+  new THREE.PlaneGeometry(1, 1),
+  new THREE.MeshStandardMaterial({ roughness: .94, metalness: 0 })
 );
 floor.rotation.x = -Math.PI/2;
 floor.receiveShadow = true;
 scene.add(floor);
+
+const wall = new THREE.Mesh(
+  new THREE.BoxGeometry(1, 1, 1),
+  new THREE.MeshStandardMaterial({ color: 0xF2F3F2, roughness: .78, metalness: .04 })
+);
+wall.receiveShadow = true;
+scene.add(wall);
+
+/* The black-and-white checkered strip along the top inside edge of the
+   perimeter. It is the most recognisable thing about a VEX field, and four
+   separate strips rather than one merged geometry so each can repeat its
+   texture to suit its own length. */
+function checkerTexture(){
+  const w = 64, h = 8;
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const x = c.getContext("2d");
+  x.fillStyle = "#F2F3F2"; x.fillRect(0, 0, w, h);
+  x.fillStyle = "#1B1F21";
+  for (let i = 0; i < w / h; i++)
+    for (let j = 0; j < 2; j++)
+      if ((i + j) % 2) x.fillRect(i*h, j*(h/2), h, h/2);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.NearestFilter;
+  return t;
+}
+
+const checkerBands = [0,1,2,3].map(() => {
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshStandardMaterial({ map: checkerTexture(), roughness: .8 })
+  );
+  m.visible = false;
+  scene.add(m);
+  return m;
+});
+
+/* Sit the strips just inside the wall, facing in. */
+function placeCheckers(w, d, wallH, squares){
+  const band = wallH * 0.34;
+  const y = wallH - band / 2;
+  const inset = 0.061;
+  const spec = [
+    { len: w, x: 0,           z: -d/2 + inset, rot: 0 },
+    { len: w, x: 0,           z:  d/2 - inset, rot: Math.PI },
+    { len: d, x: -w/2 + inset, z: 0,           rot: Math.PI/2 },
+    { len: d, x:  w/2 - inset, z: 0,           rot: -Math.PI/2 },
+  ];
+  checkerBands.forEach((m, i) => {
+    const s2 = spec[i];
+    m.geometry.dispose();
+    m.geometry = new THREE.PlaneGeometry(s2.len, band);
+    m.material.map.repeat.set(Math.max(4, Math.round(s2.len / squares)), 1);
+    m.material.map.needsUpdate = true;
+    m.position.set(s2.x, y, s2.z);
+    m.rotation.set(0, s2.rot, 0);
+    m.visible = true;
+  });
+}
 
 function channelTexture(){
   const c = document.createElement("canvas");
@@ -1074,6 +1234,7 @@ function render(gi, ri = 0){
   el("crew-section").hidden = !crew.length;
   crewList.replaceChildren(...crew.map(avatar));
   el("program").textContent = s.program;
+  setField(s.program);
   el("game").textContent = s.game;
   el("year").textContent = s.year;
   const line = [`<b>Team ${s.team}</b>`, s.record].filter(Boolean).join(" · ");
