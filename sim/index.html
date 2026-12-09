@@ -144,6 +144,13 @@ body.fieldFocus .fieldWrap { height: auto; }
 .askSug button:hover, .askSug button.on { background: #2a3142; }
 .askSug button small { color: var(--dim); white-space: nowrap; }
 
+.glbWrap { display: grid; grid-template-columns: 260px 1fr; gap: 12px; grid-column: 1 / 3; }
+#glbPreview { width: 260px; height: 180px; background: radial-gradient(circle at 50% 40%, #2a303c, #13161c); border-radius: 8px; border: 1px solid var(--line2); }
+.glbSide { display: grid; gap: 6px; align-content: start; }
+.glbName { font-weight: 600; word-break: break-all; }
+.glbBtns { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+fieldset.rglb { grid-column: 1 / -1; }
+
 /* main */
 .main { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(380px, 1fr); min-height: 0; }
 .col { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -1361,9 +1368,9 @@ function motorTarget(m) {
     }
     case 'stop':
     default:
-      if (c.mode === 'hold') { const err = (c.holdPos ?? m.pos) - m.pos; return { rpm: Math.max(-m.maxRpm, Math.min(m.maxRpm, err * 3)), tau: 0.03 }; }
-      if (c.mode === 'brake') return { rpm: 0, tau: 0.05 };
-      return { rpm: 0, tau: 0.35 };
+      if (c.mode === 'hold') { const err = (c.holdPos ?? m.pos) - m.pos; return { rpm: Math.max(-m.maxRpm, Math.min(m.maxRpm, err * 3)), tau: 0.03, brake: true }; }
+      if (c.mode === 'brake') return { rpm: 0, tau: 0.03, brake: true };
+      return { rpm: 0, tau: 0.15 };   // coasting: tile friction stops a VEX drive in a few tenths of a second
   }
 }
 function stepMotors(dt) {
@@ -1383,7 +1390,10 @@ function stepMotors(dt) {
     const arr = sides[s]; if (!arr.length) continue;
     const dir = s === 'L' ? 1 : -1;
     let tgt = 0, tau = 0; for (const { tg } of arr) { tgt += tg.rpm * dir; tau += tg.tau; }
-    tgt /= arr.length; tau = tau / arr.length + (p.inertia != null ? p.inertia : 0.01 * (p.weight || 12));
+    // braking (brake / hold) shorts the motor windings and stops a drive much faster than the motors can
+    // speed it up, so the robot's inertia counts for less while every motor on the side is braking
+    const braking = arr.every(({ tg }) => tg.brake);
+    tgt /= arr.length; tau = tau / arr.length + (p.inertia != null ? p.inertia : 0.01 * (p.weight || 12)) * (braking ? 0.35 : 1);
     // a side needs every motor to push: missing motors = less power
     const expected = p.motorsPerSide; tgt *= Math.min(1, arr.length / expected) * 0.97;
     const key = s === 'L' ? 'sideRpmL' : 'sideRpmR';
@@ -4162,8 +4172,15 @@ const View3D = (() => {
     let robotKey = '';
     let wheels = { L: [], R: [] }, roller = null, clawL = null, clawR = null, topPlate = null, bumperMats = [];
     function buildRobot() {
-      robot.clear(); wheels = { L: [], R: [] }; bumperMats = [];
+      robot.clear(); wheels = { L: [], R: [] }; bumperMats = []; roller = null; clawL = clawR = null; topPlate = null;
       const p = SIM.preset, W = p.width * IN * M, L = p.length * IN * M, wr = p.wheelDiam * IN * M / 2;
+      // a student's own .glb replaces the drawn robot
+      const own = deps.getRobotModel ? deps.getRobotModel(p) : null;
+      if (own) {
+        robot.add(makeBlob(W * 1.35, L * 1.35)); robot.add(own);
+        robotKey = p.id + '|' + (deps.getRobotImage(p.id) ? deps.getRobotImage(p.id).src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(p) : '');
+        return;
+      }
       const chassisMat = new THREE.MeshStandardMaterial({ color: 0xc3c9d2, metalness: 0.9, roughness: 0.32 });  // aluminium C-channel
       const RB = (w, h, d, r = 0.004) => THREE.RoundedBoxGeometry ? new THREE.RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2, h / 2, d / 2) * 0.99) : new THREE.BoxGeometry(w, h, d);
       robot.add(makeBlob(W * 1.35, L * 1.35));
@@ -4218,7 +4235,7 @@ const View3D = (() => {
       for (const sx of [-1, 1]) { const bm = new THREE.MeshStandardMaterial({ color: COL.red, roughness: 0.7 }); bumperMats.push(bm); const b = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.035, L * 0.85), bm); b.position.set(sx * (W / 2 + 0.004), wr * 0.8 + 0.02, 0); robot.add(b); }
       // front arrow
       const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.06, 3), new THREE.MeshBasicMaterial({ color: 0xffffff })); arrow.rotation.x = -Math.PI / 2; arrow.position.set(0, wr + 0.215, -L * 0.32); robot.add(arrow);
-      robotKey = p.id + '|' + (img ? img.src.length : 0);
+      robotKey = p.id + '|' + (img ? img.src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(p) : '');
     }
 
     // trail
@@ -4269,7 +4286,7 @@ const View3D = (() => {
       const fld = F(); if (!fld) return;
       for (const m of cadGoals) m.visible = fld.goals.length > 0;
       if (goalsBuiltFor !== fld) { buildGoals(); buildStatic(); itemMeshes.forEach(m => elGroup.remove(m)); itemMeshes.clear(); stackBlobs.forEach(b => elGroup.remove(b)); stackBlobs.clear(); }
-      const img = deps.getRobotImage(SIM.preset.id); const key = SIM.preset.id + '|' + (img && img.complete && img.naturalWidth ? img.src.length : 0);
+      const img = deps.getRobotImage(SIM.preset.id); const key = SIM.preset.id + '|' + (img && img.complete && img.naturalWidth ? img.src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(SIM.preset) : '');
       if (key !== robotKey) buildRobot();
       // robot pose
       const r = SIM.robot;
@@ -4318,6 +4335,154 @@ const View3D = (() => {
     return { update, resize, setCamera, setVisible, canvas, get mode() { return camMode; }, get renderCost() { return renderCost; } };
   }
   return { ensureThree, create };
+})();
+
+// ============================================================================
+// Robot models: a student's own .glb for a custom robot.
+// Files live in IndexedDB (too big for localStorage); the robot keeps only the
+// settings: p.model = { file, bytes, units, yaw, zUp }.
+// Sim convention for the model: +Y up, front of the robot toward -Z, units in metres.
+// ============================================================================
+const RobotModels = (() => {
+  const DB = 'rrsim-models', STORE = 'models';
+  let dbP = null;
+  function db() {
+    if (!dbP) dbP = new Promise((res, rej) => {
+      const r = indexedDB.open(DB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    return dbP;
+  }
+  const tx = async (mode, fn) => { const d = await db(); return new Promise((res, rej) => { const t = d.transaction(STORE, mode); const out = fn(t.objectStore(STORE)); t.oncomplete = () => res(out && out.result); t.onerror = () => rej(t.error); }); };
+  const put = (id, buf) => tx('readwrite', s => s.put(buf, id));
+  const getBuf = (id) => tx('readonly', s => s.get(id));
+  const del = (id) => tx('readwrite', s => s.delete(id));
+
+  const UNIT = { m: 1, cm: 0.01, mm: 0.001, in: 0.0254 };
+  const UNIT_NAMES = { m: 'metres', cm: 'centimetres', mm: 'millimetres', in: 'inches' };
+
+  const cache = new Map();     // id -> { scene, info } | { loading: Promise } | { error }
+  async function parse(buf) {
+    await View3D.ensureThree();
+    if (!THREE.GLTFLoader) throw new Error('the 3D model loader did not download');
+    return new Promise((res, rej) => new THREE.GLTFLoader().parse(buf, '', res, (e) => rej(new Error('not a readable .glb file' + (e && e.message ? ` (${e.message})` : '')))));
+  }
+  function measure(scene) {
+    let tris = 0, meshes = 0;
+    scene.traverse(o => { if (o.isMesh && o.geometry) { meshes++; const g = o.geometry; tris += g.index ? g.index.count / 3 : (g.attributes.position ? g.attributes.position.count / 3 : 0); } });
+    scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(scene), size = box.getSize(new THREE.Vector3());
+    return { tris: Math.round(tris), meshes, size: [size.x, size.y, size.z] };
+  }
+  // A VEX robot is 10-24 inches, so the biggest side says what units the file is in.
+  function guessUnits(size) {
+    const d = Math.max(...size);
+    return d < 3 ? 'm' : d < 26 ? 'in' : d < 100 ? 'cm' : 'mm';
+  }
+  async function load(id) {
+    const c = cache.get(id);
+    if (c) return c.loading ? c.loading : c;
+    const loading = (async () => {
+      try {
+        const buf = await getBuf(id);
+        if (!buf) throw new Error('the model file is missing from this browser');
+        const gltf = await parse(buf);
+        const v = { scene: gltf.scene, info: measure(gltf.scene) };
+        cache.set(id, v); return v;
+      } catch (e) { const v = { error: e.message || String(e) }; cache.set(id, v); return v; }
+    })();
+    cache.set(id, { loading });
+    return loading;
+  }
+  // The model turned and scaled into sim convention, sitting on the floor, centred.
+  function prepared(scene, m) {
+    const outer = new THREE.Group(), mid = new THREE.Group(), inner = scene.clone(true);
+    mid.add(inner); outer.add(mid);
+    if (m.zUp) inner.rotation.x = -Math.PI / 2;               // CAD files are often Z-up
+    mid.rotation.y = -(m.yaw || 0) * Math.PI / 180;            // turn so the front faces forward
+    const s = UNIT[m.units] || 1; mid.scale.setScalar(s);
+    outer.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(mid), c = box.getCenter(new THREE.Vector3());
+    mid.position.set(-c.x, -box.min.y, -c.z);
+    outer.updateMatrixWorld(true);
+    const size = new THREE.Box3().setFromObject(outer).getSize(new THREE.Vector3());
+    outer.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    return { obj: outer, size };                                  // size in metres: x = width, z = length, y = height
+  }
+  // For the 3D view: null until loaded (then the key changes and the robot is rebuilt).
+  function key(p) {
+    if (!p || !p.model) return '';
+    const c = cache.get(p.id);
+    if (!c) { load(p.id); return 'loading'; }
+    if (c.loading) return 'loading';
+    if (c.error) return 'error';
+    return 'ready:' + JSON.stringify(p.model);
+  }
+  function object(p) {
+    const c = p && p.model && cache.get(p.id);
+    if (!c || !c.scene) return null;
+    return prepared(c.scene, p.model).obj;
+  }
+  // Top-down picture (front up) for the 2D field and the robot cards.
+  function topDown(p, px = 512) {
+    const c = cache.get(p.id); if (!c || !c.scene) return null;
+    const { obj, size } = prepared(c.scene, p.model);
+    const W = size.x, L = size.z, half = Math.max(W, L) / 2 * 1.04;
+    const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    r.setPixelRatio(1); r.setSize(Math.round(px * W / (2 * half)), Math.round(px * L / (2 * half)));
+    r.outputEncoding = THREE.sRGBEncoding;
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.1));
+    const sun = new THREE.DirectionalLight(0xffffff, 0.9); sun.position.set(0.4, 2, 0.6); scene.add(sun);
+    scene.add(obj);
+    const cam = new THREE.OrthographicCamera(-W / 2, W / 2, L / 2, -L / 2, 0.01, 10);
+    cam.position.set(0, size.y + 1, 0); cam.up.set(0, 0, -1); cam.lookAt(0, 0, 0);    // front (-Z) at the top of the image
+    r.render(scene, cam);
+    let url = r.domElement.toDataURL('image/webp', 0.85);
+    if (!url.startsWith('data:image/webp')) url = r.domElement.toDataURL('image/png');
+    r.dispose(); r.forceContextLoss && r.forceContextLoss();
+    return url;
+  }
+  // Small spinning preview for the robot editor.
+  function preview(canvas, p) {
+    const c = cache.get(p.id); if (!c || !c.scene) return () => { };
+    const { obj, size } = prepared(c.scene, p.model);
+    const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }); r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); r.setSize(canvas.clientWidth || 260, canvas.clientHeight || 180, false);
+    r.outputEncoding = THREE.sRGBEncoding;
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.0));
+    const sun = new THREE.DirectionalLight(0xffffff, 0.9); sun.position.set(1, 2, 1.5); scene.add(sun);
+    const span = Math.max(size.x, size.y, size.z);
+    // floor grid in inches, and an arrow on the floor pointing to the front
+    const grid = new THREE.GridHelper(Math.ceil(span / 0.0254 / 6) * 6 * 0.0254 * 1.6, Math.ceil(span / 0.0254 / 6) * 2, 0x55606f, 0x343b47); scene.add(grid);
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(span * 0.06, span * 0.16, 3), new THREE.MeshBasicMaterial({ color: 0xf5a524 }));
+    arrow.rotation.x = -Math.PI / 2; arrow.position.set(0, 0.002, -size.z / 2 - span * 0.16); scene.add(arrow);
+    const spin = new THREE.Group(); spin.add(obj); spin.add(arrow); scene.add(spin);
+    const cam = new THREE.PerspectiveCamera(35, (canvas.clientWidth || 260) / (canvas.clientHeight || 180), 0.01, 50);
+    let stop = false, a = 0.6;
+    (function frame() {
+      if (stop || !canvas.isConnected) { r.dispose(); return; }
+      a += 0.006; const d = span * 2.4;
+      cam.position.set(Math.sin(a) * d, span * 1.1, Math.cos(a) * d); cam.lookAt(0, size.y * 0.35, 0);
+      r.render(scene, cam); requestAnimationFrame(frame);
+    })();
+    return () => { stop = true; };
+  }
+  // Called from the editor with a picked File.
+  async function add(id, file) {
+    if (!/\.glb$/i.test(file.name)) throw new Error('Pick a .glb file (glTF binary). Other formats can be converted to .glb first.');
+    if (file.size > 60 * 1048576) throw new Error(`That file is ${(file.size / 1048576).toFixed(0)} MB. Keep robot models under 60 MB (compress it first).`);
+    const buf = await file.arrayBuffer();
+    const gltf = await parse(buf);                     // check it opens before keeping it
+    const info = measure(gltf.scene);
+    await put(id, buf);
+    cache.set(id, { scene: gltf.scene, info });
+    return { file: file.name, bytes: file.size, info, units: guessUnits(info.size) };
+  }
+  async function remove(id) { cache.delete(id); try { await del(id); } catch (e) { } }
+  async function copy(fromId, toId) { const b = await getBuf(fromId); if (b) await put(toId, b); }
+  return { add, remove, copy, load, key, object, topDown, preview, prepared, cache, UNIT, UNIT_NAMES, guessUnits };
 })();
 
 // ============================================================================
@@ -4542,10 +4707,16 @@ const View3D = (() => {
       if (!P || P.stopped || taskKilled(SIM.curTask)) throw new StopSignal();
       if ((++loopCount & 511) === 0) {
         const now = performance.now();
-        if (now - lastYield > 12) {
+        if (now - lastYield > 8) {
           if (!loopWarned && P.sleeps === lastSleeps && now - P.realStart > 400) { loopWarned = true; conSys('Warning: a loop is running without any wait()/delay() — on a real robot this starves other tasks.', 'err'); }
           lastYield = now; lastSleeps = P.sleeps;
           const task = SIM.curTask;
+          // A loop with no wait() hogs the page; a real brain would still run its physics in real time,
+          // so catch the simulation clock up here instead of letting it fall behind (slow motion).
+          if (!SIM.paused) {
+            const target = simAnchor + (performance.now() - realAnchor) * SIM.speed;
+            for (let n = 0; n < 60 && SIM.t + STEP_MS <= target; n++) simStep();
+          }
           await macroTick();
           SIM.curTask = task;
           if (!SIM.prog || SIM.prog.stopped || taskKilled(task)) throw new StopSignal();
@@ -5051,7 +5222,7 @@ const View3D = (() => {
   function robotImg(id) {
     const src = robotImages[id] || (ROBOT_PRESETS.find(r => r.id === id) || {}).image;
     if (!src) return null;
-    if (!imgCache[id] || imgCache[id].src !== src) { const im = new Image(); im.src = src; imgCache[id] = im; }
+    if (!imgCache[id] || imgCache[id].src !== src) { const im = new Image(); im.onload = () => { if ($('#robotModal').classList.contains('open')) renderRobotModal(); }; im.src = src; imgCache[id] = im; }
     return imgCache[id];
   }
 
@@ -5112,7 +5283,7 @@ const View3D = (() => {
       try {
         await View3D.ensureThree();
         await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));   // let the 'Loading 3D…' label paint first
-        v3 = View3D.create($('#view3dWrap'), { SIM, prefs, getRobotImage: robotImg, onCAD: (ok, why) => { conSys(ok ? '3D: loaded the official field CAD models' : `3D: could not load the field CAD models (${why || 'unknown error'}) — showing the simplified field`, ok ? 'sys' : 'err'); $('#statePill').textContent = ok ? (SIM.running ? $('#statePill').textContent : 'Ready') : 'Simplified field'; }, onLowQuality: () => conSys('3D view switched to fast mode (no shadows) to keep the simulation smooth on this computer', 'sys'), onPointerDown: () => { if (!SIM.running) showHint('Switch to 2D (button on the right) to drag the robot or measure. Drag here to orbit, scroll to zoom, right-drag to pan.'); } });
+        v3 = View3D.create($('#view3dWrap'), { SIM, prefs, getRobotImage: robotImg, getRobotModel: (p) => RobotModels.object(p), robotModelKey: (p) => RobotModels.key(p), onCAD: (ok, why) => { conSys(ok ? '3D: loaded the official field CAD models' : `3D: could not load the field CAD models (${why || 'unknown error'}) — showing the simplified field`, ok ? 'sys' : 'err'); $('#statePill').textContent = ok ? (SIM.running ? $('#statePill').textContent : 'Ready') : 'Simplified field'; }, onLowQuality: () => conSys('3D view switched to fast mode (no shadows) to keep the simulation smooth on this computer', 'sys'), onPointerDown: () => { if (!SIM.running) showHint('Switch to 2D (button on the right) to drag the robot or measure. Drag here to orbit, scroll to zoom, right-drag to pan.'); } });
         v3.setCamera(prefs.cam || 'orbit'); $('#camSel').value = prefs.cam || 'orbit';
       } catch (e) { conSys('Could not load the 3D view: ' + e.message, 'err'); $('#view3dBtn').disabled = false; return set3D(false); }
       $('#view3dBtn').disabled = false; if (!SIM.running) setState('Ready');
@@ -5418,6 +5589,68 @@ const View3D = (() => {
     const r = Object.assign({}, src, { id: 'r' + Date.now().toString(36), name: src.builtIn ? 'My Robot' : src.name + ' copy', builtIn: false, short: undefined, image: null });
     if (!r.motorTeeth) [r.motorTeeth, r.wheelTeeth] = teethFromRatio(src.extRatio);
     ROBOT_PRESETS.push(r); saveCustomRobots(); renderRobotSel(); editId = r.id; setRobot(r.id); renderRobotModal();
+    if (src.model) { r.model = Object.assign({}, src.model); RobotModels.copy(src.id, r.id).then(() => { if (robotImages[src.id]) { robotImages[r.id] = robotImages[src.id]; save(LS.images, robotImages); } saveCustomRobots(); renderRobotModal(); }); }
+    return r;
+  }
+  // ---- the robot's own .glb
+  let stopPreview = () => { };
+  function modelSection(p) {
+    if (!p.model) return `<div class="rrow"><label>Robot model</label><input type="file" id="robotGlb" accept=".glb,model/gltf-binary"></div>
+      <div class="note" style="grid-column:1/3">Shows your robot in the 3D view, sets its length and width from the model, and makes its top-down picture for the 2D field. glTF binary (.glb) only; Robot Archive's converter can turn STEP and other CAD files into .glb.</div>`;
+    const m = p.model, c = RobotModels.cache.get(p.id), info = (c && c.info) || m.info || {};
+    const unitOpts = Object.entries(RobotModels.UNIT_NAMES).map(([k, v]) => `<option value="${k}" ${m.units === k ? 'selected' : ''}>${v}</option>`).join('');
+    return `<div class="glbWrap"><canvas id="glbPreview"></canvas><div class="glbSide">
+        <div class="glbName">${esc(m.file)}</div>
+        <div class="note">${(m.bytes / 1048576).toFixed(1)} MB${info.tris ? ` · ${info.tris.toLocaleString()} triangles` : ''}${c && c.error ? ` · <span style="color:#ff8a8d">${esc(c.error)}</span>` : ''}</div>
+        ${info.tris > 1500000 ? '<div class="rwarn">⚠ Very detailed model: the 3D view may run slowly. Compress it first (Robot Archive → Compress a model).</div>' : ''}
+        <div class="rrow"><label>File units</label><select id="glbUnits">${unitOpts}</select></div>
+        <div class="glbBtns"><button class="btn" id="glbTurn" title="Turn so the arrow points at the front of the robot">↻ Turn 90°</button>
+          <label class="chk"><input type="checkbox" id="glbZup" ${m.zUp ? 'checked' : ''}> Lying on its side? Stand it up</label></div>
+        <div class="note">The orange arrow should point at the <b>front</b> of the robot (where the intake is).</div>
+        <div class="glbBtns"><label class="btn" style="display:inline-flex;align-items:center">Replace…<input type="file" id="robotGlb" accept=".glb,model/gltf-binary" hidden></label><button class="btn stop" id="glbRemove">Remove model</button></div>
+      </div></div>`;
+  }
+  async function modelChanged(p) {
+    // size and top-down picture follow the model
+    const c = RobotModels.cache.get(p.id);
+    if (c && c.scene) {
+      const { size } = RobotModels.prepared(c.scene, p.model);
+      p.width = Math.round(size.x / 0.0254 * 10) / 10; p.length = Math.round(size.z / 0.0254 * 10) / 10; p.modelHeight = Math.round(size.y / 0.0254 * 10) / 10;
+      if (p.trackWidth > p.width) p.trackWidth = Math.max(6, Math.round((p.width - 1.5) * 4) / 4);
+      const url = RobotModels.topDown(p); if (url) { robotImages[p.id] = url; save(LS.images, robotImages); }
+    }
+    saveCustomRobots();
+    if (SIM.preset.id === p.id) { SIM.preset = p; if (!SIM.running) resetSim(); setRobot(p.id); }
+    renderRobotModal();
+  }
+  function wireModelSection(p) {
+    stopPreview();
+    const inp = $('#robotGlb');
+    if (inp) inp.onchange = async (e) => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      flashStatus('Reading the model…');
+      try {
+        const r = await RobotModels.add(p.id, f);
+        p.model = { file: r.file, bytes: r.bytes, units: r.units, yaw: 0, zUp: false };
+        if (/^My Robot( copy)*$/.test(p.name)) p.name = f.name.replace(/\.glb$/i, '').replace(/[_-]+/g, ' ').slice(0, 40);
+        log('info', `Robot model "${r.file}" added: units look like ${RobotModels.UNIT_NAMES[r.units]}. Check the size and that the arrow points at the front.`);
+        await modelChanged(p);
+      } catch (err) {
+        await ask({ title: "Couldn't use that model", message: esc(err.message || String(err)), cancel: '' }); $('#robotModal').classList.add('open');
+      }
+    };
+    if (!p.model) return;
+    const c = RobotModels.cache.get(p.id);
+    if (!c || c.loading) { RobotModels.load(p.id).then(() => { if ($('#robotModal').classList.contains('open') && editId === p.id) renderRobotModal(); }); return; }
+    if (c.scene) stopPreview = RobotModels.preview($('#glbPreview'), p);
+    $('#glbUnits').onchange = (e) => { p.model.units = e.target.value; modelChanged(p); };
+    $('#glbTurn').onclick = () => { p.model.yaw = ((p.model.yaw || 0) + 90) % 360; modelChanged(p); };
+    $('#glbZup').onchange = (e) => { p.model.zUp = e.target.checked; modelChanged(p); };
+    $('#glbRemove').onclick = async () => {
+      if (!(await ask({ title: 'Remove model', message: `Remove <b>${esc(p.model.file)}</b> from this robot? Its size stays as it is.`, ok: 'Remove', danger: true }))) { $('#robotModal').classList.add('open'); return; }
+      await RobotModels.remove(p.id); delete p.model; delete robotImages[p.id]; save(LS.images, robotImages);
+      saveCustomRobots(); if (SIM.preset.id === p.id) setRobot(p.id); renderRobotModal(); $('#robotModal').classList.add('open');
+    };
   }
   function renderRobotForm() {
     const p = ROBOT_PRESETS.find(r => r.id === editId); if (!p) return;
@@ -5436,6 +5669,7 @@ const View3D = (() => {
         <div class="rrow"><label>Top-down picture (front up)</label><input type="file" id="robotImg" accept="image/*"></div>
         <div class="rrow"><label></label><button class="btn" id="robotImgClear" style="height:26px">Remove picture</button></div>
       </fieldset>
+      ${p.builtIn ? '' : `<fieldset class="rglb"><legend>3D model (.glb)</legend>${modelSection(p)}</fieldset>`}
       <fieldset><legend>Drive</legend>
         <div class="rrow"><label>Motors per side</label><select data-k="motorsPerSide" ${ro}>${opt(p.motorsPerSide, [[1, '1'], [2, '2'], [3, '3'], [4, '4']])}</select></div>
         <div class="rrow"><label>Cartridge</label><select data-k="cartridge" ${ro}>${opt(p.cartridge, [[100, 'Red · 100 rpm'], [200, 'Green · 200 rpm'], [600, 'Blue · 600 rpm']])}</select></div>
@@ -5476,9 +5710,10 @@ const View3D = (() => {
       if (el.type !== 'text') renderRobotModal(); else { renderRobotSel(); }
     }));
     $('#rDup').onclick = () => newRobotFrom(p);
+    if (!p.builtIn) wireModelSection(p);
     if ($('#rDel')) $('#rDel').onclick = async () => {
       if (!(await ask({ title: 'Delete robot', message: `Delete <b>${esc(p.name)}</b>?`, ok: 'Delete', danger: true }))) { $('#robotModal').classList.add('open'); return; }
-      ROBOT_PRESETS.splice(ROBOT_PRESETS.indexOf(p), 1); saveCustomRobots(); delete robotImages[p.id]; save(LS.images, robotImages);
+      ROBOT_PRESETS.splice(ROBOT_PRESETS.indexOf(p), 1); saveCustomRobots(); delete robotImages[p.id]; save(LS.images, robotImages); if (p.model) RobotModels.remove(p.id);
       editId = ROBOT_PRESETS[1].id; setRobot(editId); renderRobotSel(); renderRobotModal(); $('#robotModal').classList.add('open');
     };
     $('#robotImg').onchange = async (e) => {
@@ -5809,6 +6044,7 @@ const View3D = (() => {
       { t: 'h', label: 'Robot' },
       ...ROBOT_PRESETS.map(p => ({ t: 'radio', label: p.builtIn ? p.name.split(' (')[0] : p.name, sub: `${p.motorsPerSide * 2}-motor · ${Math.round(p.cartridge * p.extRatio)} rpm · ${p.wheelDiam}" wheels${p.builtIn ? '' : ' · custom'}`, checked: p.id === SIM.preset.id, action: () => setSel('robotSel', p.id) })),
       { t: 'item', label: 'Edit robots…', sub: 'Drive, size, mechanisms, sensors, picture', action: () => $('#robotBtn').click() },
+      { t: 'item', label: 'Add your own robot (.glb)…', sub: 'Use a 3D model of your robot', action: () => { $('#robotBtn').click(); newRobotFrom(SIM.preset.builtIn ? SIM.preset : ROBOT_PRESETS[1]); const f = $('#robotGlb'); if (f) f.click(); } },
       { t: 'h', label: 'Start position' },
       ...[...$('#startSel').options].map(o => ({ t: 'radio', label: o.textContent, checked: o.value === prefs.start, action: () => setSel('startSel', o.value) })),
       { t: 'note', label: 'Or drag the robot on the 2D field (scroll or Q/E to rotate).' },
