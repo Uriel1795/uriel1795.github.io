@@ -4149,30 +4149,140 @@ const View3D = (() => {
     const blobGeo = new THREE.PlaneGeometry(1, 1); blobGeo.rotateX(-Math.PI / 2);
     const makeBlob = (sx, sz) => { const b = new THREE.Mesh(blobGeo, blobMat); b.scale.set(sx, 1, sz); b.position.y = 0.0015; b.renderOrder = 1; return b; };
 
-    // gym: maple floor, walls, ceiling lights
-    const wood = canvasTex(512, 512, (g, w, h) => {
-      g.fillStyle = '#7a5a36'; g.fillRect(0, 0, w, h);
-      const rows = 8, rh = h / rows;
-      for (let r = 0; r < rows; r++) {
-        let x = -Math.random() * 300;
-        while (x < w) { const len = 180 + Math.random() * 260; const tone = 95 + Math.random() * 30;
-          g.fillStyle = `rgb(${tone + 40},${tone},${tone - 55})`; g.fillRect(x, r * rh, len, rh);
-          for (let k = 0; k < 5; k++) { g.strokeStyle = `rgba(90,55,25,${0.05 + Math.random() * 0.08})`; g.lineWidth = 1; g.beginPath(); const yy = r * rh + Math.random() * rh; g.moveTo(x, yy); g.bezierCurveTo(x + len * .3, yy + 3, x + len * .6, yy - 3, x + len, yy); g.stroke(); }
-          g.fillStyle = 'rgba(60,35,15,0.5)'; g.fillRect(x, r * rh, 2, rh); x += len; }
-        g.fillStyle = 'rgba(60,35,15,0.45)'; g.fillRect(0, r * rh, w, 2);
-      }
-    }, true, 12);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(26, 26), new THREE.MeshStandardMaterial({ map: wood, roughness: 0.42, metalness: 0, envMapIntensity: 0.35 }));
-    floor.rotation.x = -Math.PI / 2; floor.position.y = -0.003; floor.receiveShadow = true; scene.add(floor);
-    // court line
-    const court = new THREE.Mesh(new THREE.RingGeometry(3.1, 3.16, 64), new THREE.MeshBasicMaterial({ color: 0x1f4fa8 })); court.rotation.x = -Math.PI / 2; court.position.y = -0.0025; scene.add(court);
-    const wallTex = canvasTex(512, 512, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#20242c'); gr.addColorStop(0.55, '#2b313b'); gr.addColorStop(0.56, '#8a1f24'); gr.addColorStop(0.62, '#8a1f24'); gr.addColorStop(0.63, '#d9dbe0'); gr.addColorStop(1, '#c5c8ce'); g.fillStyle = gr; g.fillRect(0, 0, w, h); for (let i = 0; i < w; i += 32) { g.fillStyle = 'rgba(0,0,0,0.06)'; g.fillRect(i, h * 0.63, 2, h * 0.37); } });
-    const room = new THREE.Mesh(new THREE.BoxGeometry(26, 9, 26), [0, 1, 2, 3, 4, 5].map(i => i === 2 ? new THREE.MeshBasicMaterial({ color: 0x15171c, side: THREE.BackSide }) : i === 3 ? new THREE.MeshBasicMaterial({ visible: false }) : new THREE.MeshStandardMaterial({ map: wallTex, side: THREE.BackSide, roughness: 0.9, envMapIntensity: 0.3 })));
-    room.position.y = 4.49; scene.add(room);
-    const lampMat = new THREE.MeshBasicMaterial({ color: 0xfff8ee });
-    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.05, 0.35), lampMat); lamp.position.set(i * 4, 8.9, j * 4); scene.add(lamp); }
-    scene.fog = new THREE.Fog(0x1a1d23, 11, 26);
-    scene.background = new THREE.Color(0x1a1d23);
+    // ------------------------------------------------------------ scenery (what's around the field)
+    const envGroup = new THREE.Group(); scene.add(envGroup);
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const noiseTex = (w, base, spread, extra, rep) => canvasTex(w, w, (g, W, Hh) => {
+      const id = g.createImageData(W, Hh), d = id.data;
+      for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * spread; d[i] = base[0] + n; d[i + 1] = base[1] + n; d[i + 2] = base[2] + n; d[i + 3] = 255; }
+      g.putImageData(id, 0, 0); extra && extra(g, W, Hh);
+    }, true, rep);
+    const skyDome = (draw) => { const t = canvasTex(1024, 512, draw); const m = new THREE.Mesh(new THREE.SphereGeometry(40, 48, 24), new THREE.MeshBasicMaterial({ map: t, side: THREE.BackSide, fog: false })); m.rotation.y = Math.random() * 6; return m; };
+    const groundPlane = (map, rough = 0.9, size = 90, y = -0.003) => { const f = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ map, roughness: rough, metalness: 0, envMapIntensity: 0.12 })); f.rotation.x = -Math.PI / 2; f.position.y = y; f.receiveShadow = true; return f; };
+    const roomBox = (wallTex, ceil = 0x15171c, size = 26, height = 9) => { const r = new THREE.Mesh(new THREE.BoxGeometry(size, height, size), [0, 1, 2, 3, 4, 5].map(i => i === 2 ? new THREE.MeshBasicMaterial({ color: ceil, side: THREE.BackSide }) : i === 3 ? new THREE.MeshBasicMaterial({ visible: false }) : new THREE.MeshStandardMaterial({ map: wallTex, side: THREE.BackSide, roughness: 0.9, envMapIntensity: 0.3 }))); r.position.y = height / 2 - 0.01; return r; };
+    const ceilingLamps = (y, color = 0xfff8ee, step = 4) => { const mat = new THREE.MeshBasicMaterial({ color }); const g = new THREE.Group(); for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.05, 0.35), mat); l.position.set(i * step, y, j * step); g.add(l); } return g; };
+    const textTex = (w, h, draw) => canvasTex(w, h, draw);
+    const SCENERY = {
+      gym: { name: 'School gym', bg: 0x1a1d23, fog: [0x1a1d23, 11, 26], hemi: [0xe8eeff, 0x3a3128, 0.12], sun: [0xfff6e8, 1.0], exp: 0.78,
+        build(G) {
+          const wood = canvasTex(512, 512, (g, w, h) => {
+            g.fillStyle = '#7a5a36'; g.fillRect(0, 0, w, h);
+            const rows = 8, rh = h / rows;
+            for (let r = 0; r < rows; r++) {
+              let x = -Math.random() * 300;
+              while (x < w) { const len = 180 + Math.random() * 260; const tone = 95 + Math.random() * 30;
+                g.fillStyle = `rgb(${tone + 40},${tone},${tone - 55})`; g.fillRect(x, r * rh, len, rh);
+                for (let k = 0; k < 5; k++) { g.strokeStyle = `rgba(90,55,25,${0.05 + Math.random() * 0.08})`; g.lineWidth = 1; g.beginPath(); const yy = r * rh + Math.random() * rh; g.moveTo(x, yy); g.bezierCurveTo(x + len * .3, yy + 3, x + len * .6, yy - 3, x + len, yy); g.stroke(); }
+                g.fillStyle = 'rgba(60,35,15,0.5)'; g.fillRect(x, r * rh, 2, rh); x += len; }
+              g.fillStyle = 'rgba(60,35,15,0.45)'; g.fillRect(0, r * rh, w, 2);
+            }
+          }, true, 12);
+          const f = groundPlane(wood, 0.42, 26); f.material.envMapIntensity = 0.35; G.add(f);
+          const court = new THREE.Mesh(new THREE.RingGeometry(3.1, 3.16, 64), new THREE.MeshBasicMaterial({ color: 0x1f4fa8 })); court.rotation.x = -Math.PI / 2; court.position.y = -0.0025; G.add(court);
+          const wallTex = canvasTex(512, 512, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#20242c'); gr.addColorStop(0.55, '#2b313b'); gr.addColorStop(0.56, '#8a1f24'); gr.addColorStop(0.62, '#8a1f24'); gr.addColorStop(0.63, '#d9dbe0'); gr.addColorStop(1, '#c5c8ce'); g.fillStyle = gr; g.fillRect(0, 0, w, h); for (let i = 0; i < w; i += 32) { g.fillStyle = 'rgba(0,0,0,0.06)'; g.fillRect(i, h * 0.63, 2, h * 0.37); } });
+          G.add(roomBox(wallTex)); G.add(ceilingLamps(8.9));
+        } },
+      arena: { name: 'Competition arena', bg: 0x06070b, fog: [0x06070b, 10, 30], hemi: [0x8fa6ff, 0x101018, 0.1], sun: [0xffffff, 1.15], exp: 0.85,
+        build(G) {
+          // the field sits on a black stage with a glowing edge, in a dark hall with stands and screens
+          const carpet = noiseTex(256, [34, 37, 46], 14, null, 30); G.add(groundPlane(carpet, 0.95, 60, -0.32));
+          const stage = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.317, 5.6), new THREE.MeshStandardMaterial({ color: 0x0c0d10, roughness: 0.85, envMapIntensity: 0.05 })); stage.position.y = -0.16; stage.receiveShadow = true; G.add(stage);
+          for (const [sx, c] of [[-1, 0xff3b45], [1, 0x3b7bff]]) { const strip = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.03, 5.6), new THREE.MeshBasicMaterial({ color: c })); strip.position.set(sx * 3.11, -0.03, 0); G.add(strip); }
+          for (const sz of [-1, 1]) { const strip = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.03, 0.02), new THREE.MeshBasicMaterial({ color: 0xf5a524 })); strip.position.set(0, -0.03, sz * 2.81); G.add(strip); }
+          // stands with a crowd painted on
+          const crowd = canvasTex(1024, 256, (g, w, h) => { g.fillStyle = '#16181f'; g.fillRect(0, 0, w, h); const cols = ['#e0463d', '#3a78e0', '#f2c230', '#e8e8e8', '#4bb36b', '#c25bd6', '#2a2d36', '#f08c3a']; for (let row = 0; row < 8; row++) for (let x = 0; x < w; x += 14) { const y = row * 32 + 10 + Math.random() * 6; g.fillStyle = cols[(Math.random() * cols.length) | 0]; g.beginPath(); g.arc(x + rnd(-3, 3), y, 5, 0, 7); g.fill(); g.fillRect(x - 6 + rnd(-2, 2), y + 6, 12, 12); } }, true);
+          crowd.wrapS = THREE.RepeatWrapping; crowd.repeat.set(2, 1);
+          for (const [ang, dist] of [[0, 9], [Math.PI / 2, 9], [Math.PI, 9], [-Math.PI / 2, 9]]) {
+            const st = new THREE.Group();
+            for (let k = 0; k < 6; k++) { const step = new THREE.Mesh(new THREE.BoxGeometry(14, 0.45, 0.8), new THREE.MeshStandardMaterial({ color: 0x1d2028, roughness: 0.8 })); step.position.set(0, -0.1 + k * 0.45, k * 0.8); st.add(step); }
+            const people = new THREE.Mesh(new THREE.PlaneGeometry(14, 2.8), new THREE.MeshBasicMaterial({ map: crowd })); people.position.set(0, 1.4, 2.1); people.rotation.x = -0.51; st.add(people);
+            st.position.set(Math.sin(ang) * dist, 0, Math.cos(ang) * dist); st.rotation.y = ang; G.add(st);
+          }
+          // big screens
+          const screenTex = textTex(1024, 512, (g, w, h) => { const gr = g.createLinearGradient(0, 0, w, h); gr.addColorStop(0, '#101a3a'); gr.addColorStop(1, '#2a0f2e'); g.fillStyle = gr; g.fillRect(0, 0, w, h); g.fillStyle = '#f5a524'; g.font = 'bold 92px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText('ROBOT REVOLUTION', w / 2, h * 0.42); g.fillStyle = '#ffffff'; g.font = '600 54px system-ui, sans-serif'; g.fillText('OVERRIDE · QUALIFICATION MATCH', w / 2, h * 0.62); g.fillStyle = '#ff4b55'; g.fillRect(w * 0.12, h * 0.74, w * 0.3, 60); g.fillStyle = '#3b7bff'; g.fillRect(w * 0.58, h * 0.74, w * 0.3, 60); });
+          for (const ang of [Math.PI / 4, -3 * Math.PI / 4]) { const sc = new THREE.Mesh(new THREE.PlaneGeometry(5, 2.5), new THREE.MeshBasicMaterial({ map: screenTex })); sc.position.set(Math.sin(ang) * 11, 4.2, Math.cos(ang) * 11); sc.lookAt(0, 3, 0); G.add(sc); const frame = new THREE.Mesh(new THREE.BoxGeometry(5.2, 2.7, 0.1), new THREE.MeshStandardMaterial({ color: 0x0b0c10 })); frame.position.copy(sc.position); frame.lookAt(0, 3, 0); frame.translateZ(-0.06); G.add(frame); }
+          // light beams from the rig
+          const beamMat = new THREE.MeshBasicMaterial({ color: 0xbfd4ff, transparent: true, opacity: 0.045, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+          for (const [x, z] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) { const beam = new THREE.Mesh(new THREE.ConeGeometry(1.3, 7, 24, 1, true), beamMat); beam.position.set(x * 0.8, 3.5, z * 0.8); beam.rotation.z = x * 0.03; G.add(beam); const can = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 0.3, 12), new THREE.MeshStandardMaterial({ color: 0x222 })); can.position.set(x * 0.8, 7.1, z * 0.8); G.add(can); }
+          const truss = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.15, 6.5), new THREE.MeshStandardMaterial({ color: 0x2b2d33, wireframe: true })); truss.position.y = 7.3; G.add(truss);
+        } },
+      outdoors: { name: 'Outdoors (park)', bg: 0x9cc8ef, fog: [0xbfdcf2, 16, 38], hemi: [0xcfe6ff, 0x4f6b2f, 0.45], sun: [0xfff1d6, 1.35], exp: 0.82,
+        build(G) {
+          const grass = noiseTex(256, [74, 118, 52], 36, (g, w, h) => { for (let k = 0; k < 2500; k++) { g.strokeStyle = `rgba(${40 + Math.random() * 60},${90 + Math.random() * 70},${30 + Math.random() * 30},0.6)`; g.beginPath(); const x = Math.random() * w, y = Math.random() * h; g.moveTo(x, y); g.lineTo(x + rnd(-2, 2), y - rnd(3, 7)); g.stroke(); } }, 40);
+          G.add(groundPlane(grass, 1, 90));
+          // a rubber mat under the field, so it isn't sitting in the grass
+          const mat = new THREE.Mesh(new THREE.PlaneGeometry(5.4, 5.4), new THREE.MeshStandardMaterial({ color: 0x2c3036, roughness: 0.95, envMapIntensity: 0.08 })); mat.rotation.x = -Math.PI / 2; mat.position.y = -0.002; mat.receiveShadow = true; G.add(mat);
+          G.add(skyDome((g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#3d7fd1'); gr.addColorStop(0.45, '#8ec2ef'); gr.addColorStop(0.5, '#cfe6f7'); gr.addColorStop(1, '#cfe6f7'); g.fillStyle = gr; g.fillRect(0, 0, w, h); for (let k = 0; k < 26; k++) { const x = Math.random() * w, y = h * rnd(0.12, 0.4), s = rnd(20, 55); g.fillStyle = 'rgba(255,255,255,0.75)'; for (let j = 0; j < 6; j++) { g.beginPath(); g.ellipse(x + j * s * 0.6, y + rnd(-6, 6), s, s * 0.45, 0, 0, 7); g.fill(); } } }));
+          // trees all around, a little hilly ring far away
+          const trunkGeo = new THREE.CylinderGeometry(0.1, 0.14, 1.2, 8), leafGeo = new THREE.IcosahedronGeometry(0.9, 1);
+          const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4a2e, roughness: 0.9 }), leafMats = [0x3f7d32, 0x4e8c3a, 0x356b2a, 0x5f9a40].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, flatShading: true }));
+          for (let k = 0; k < 46; k++) {
+            const ang = (k / 46) * Math.PI * 2 + rnd(-0.06, 0.06), d = rnd(9, 15), t = new THREE.Group(), sc = rnd(0.8, 1.5);
+            const tr = new THREE.Mesh(trunkGeo, trunkMat); tr.position.y = 0.6; tr.castShadow = true; t.add(tr);
+            for (let j = 0; j < 3; j++) { const lf = new THREE.Mesh(leafGeo, leafMats[(Math.random() * 4) | 0]); lf.position.set(rnd(-0.35, 0.35), 1.5 + j * 0.45, rnd(-0.35, 0.35)); lf.scale.setScalar(1 - j * 0.22); lf.castShadow = true; t.add(lf); }
+            t.position.set(Math.sin(ang) * d, 0, Math.cos(ang) * d); t.scale.setScalar(sc); G.add(t);
+          }
+          const hillMat = new THREE.MeshStandardMaterial({ color: 0x6f9a55, roughness: 1, flatShading: true });
+          for (let k = 0; k < 10; k++) { const ang = k / 10 * Math.PI * 2, hill = new THREE.Mesh(new THREE.SphereGeometry(rnd(5, 8), 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), hillMat); hill.position.set(Math.sin(ang) * 30, -1, Math.cos(ang) * 30); hill.scale.y = 0.45; G.add(hill); }
+          // a pop-up canopy and a picnic table for the drive team
+          const tent = new THREE.Group(), pole = new THREE.CylinderGeometry(0.025, 0.025, 2.2, 8), poleMat = new THREE.MeshStandardMaterial({ color: 0xcfd3d8, metalness: 0.6, roughness: 0.4 });
+          for (const [x, z] of [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5]]) { const p = new THREE.Mesh(pole, poleMat); p.position.set(x, 1.1, z); p.castShadow = true; tent.add(p); }
+          const roof = new THREE.Mesh(new THREE.ConeGeometry(2.2, 0.7, 4, 1), new THREE.MeshStandardMaterial({ color: 0xe23b3b, roughness: 0.8, side: THREE.DoubleSide })); roof.rotation.y = Math.PI / 4; roof.position.y = 2.55; roof.castShadow = true; tent.add(roof);
+          const top = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.05, 0.8), new THREE.MeshStandardMaterial({ color: 0x8a5e36, roughness: 0.8 })); top.position.y = 0.75; top.castShadow = true; tent.add(top);
+          for (const sx of [-0.8, 0.8]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.75, 0.7), top.material); leg.position.set(sx, 0.375, 0); tent.add(leg); }
+          tent.position.set(-5.5, 0, -2.5); tent.rotation.y = 0.3; G.add(tent);
+        } },
+      lab: { name: 'Robotics lab', bg: 0xdfe3e8, fog: [0xdfe3e8, 12, 26], hemi: [0xffffff, 0x8a8f96, 0.2], sun: [0xffffff, 0.85], exp: 0.7,
+        build(G) {
+          const concrete = noiseTex(256, [128, 131, 135], 18, (g, w, h) => { for (let k = 0; k < 40; k++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.05})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, rnd(8, 40), 0, 7); g.fill(); } }, 10);
+          const f = groundPlane(concrete, 0.55, 20); G.add(f);
+          const wallTex = canvasTex(512, 512, (g, w, h) => { g.fillStyle = '#e9ecf0'; g.fillRect(0, 0, w, h); g.fillStyle = '#c9ced6'; g.fillRect(0, h * 0.86, w, h * 0.14); g.fillStyle = '#f5a524'; g.fillRect(0, h * 0.84, w, 6); });
+          G.add(roomBox(wallTex, 0xf3f4f6, 20, 4.2)); G.add(ceilingLamps(4.15, 0xffffff, 3.4));
+          // workbenches with parts bins along two walls
+          const benchMat = new THREE.MeshStandardMaterial({ color: 0x9a7650, roughness: 0.7 }), legMat = new THREE.MeshStandardMaterial({ color: 0x4a4f58, metalness: 0.4, roughness: 0.5 });
+          const binCols = [0xe23b3b, 0x2f6fd6, 0xf2c230, 0x2fa84f].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 }));
+          for (const [x, z, ry] of [[-9.2, -3, Math.PI / 2], [-9.2, 3, Math.PI / 2], [-3, -9.2, 0], [3, -9.2, 0]]) {
+            const b = new THREE.Group(); const top = new THREE.Mesh(new THREE.BoxGeometry(3, 0.06, 0.9), benchMat); top.position.y = 0.9; top.castShadow = top.receiveShadow = true; b.add(top);
+            for (const [lx, lz] of [[-1.4, -0.4], [1.4, -0.4], [-1.4, 0.4], [1.4, 0.4]]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.9, 0.05), legMat); l.position.set(lx, 0.45, lz); b.add(l); }
+            for (let k = 0; k < 6; k++) { const bin = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.16, 0.35), binCols[k % 4]); bin.position.set(-1.2 + k * 0.48, 1.01, -0.2); bin.castShadow = true; b.add(bin); }
+            b.position.set(x, 0, z); b.rotation.y = ry; G.add(b);
+          }
+          // whiteboard with a drive diagram
+          const wb = textTex(1024, 512, (g, w, h) => { g.fillStyle = '#fbfbfc'; g.fillRect(0, 0, w, h); g.strokeStyle = '#2b55c8'; g.lineWidth = 6; g.strokeRect(120, 140, 220, 260); g.beginPath(); g.moveTo(230, 270); g.lineTo(560, 120); g.stroke(); g.fillStyle = '#c8302b'; g.font = '600 46px system-ui, sans-serif'; g.fillText('error = target - position', 420, 300); g.fillStyle = '#222'; g.fillText('while (fabs(error) > tol)', 420, 370); g.fillText('atan2(dx, dy)', 600, 150); });
+          const board = new THREE.Mesh(new THREE.PlaneGeometry(4, 2), new THREE.MeshBasicMaterial({ map: wb })); board.position.set(0, 1.9, 9.95); board.rotation.y = Math.PI; G.add(board);
+        } },
+      moon: { name: 'The Moon', bg: 0x000000, fog: null, hemi: [0x9aa6c0, 0x1a1a1a, 0.08], sun: [0xffffff, 1.6], exp: 0.85,
+        build(G) {
+          const regolith = noiseTex(512, [118, 118, 120], 40, (g, w, h) => { for (let k = 0; k < 90; k++) { const x = Math.random() * w, y = Math.random() * h, r = rnd(4, 30); g.strokeStyle = 'rgba(40,40,40,0.35)'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); g.fillStyle = 'rgba(0,0,0,0.12)'; g.beginPath(); g.arc(x + 1, y + 1, r * 0.8, 0, 7); g.fill(); } }, 14);
+          G.add(groundPlane(regolith, 1, 90));
+          G.add(skyDome((g, w, h) => { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); for (let k = 0; k < 1500; k++) { const b = Math.random(); g.fillStyle = `rgba(255,255,255,${0.3 + b * 0.7})`; g.fillRect(Math.random() * w, Math.random() * h * 0.55, b > 0.97 ? 2 : 1, b > 0.97 ? 2 : 1); } }));
+          const craterTex = canvasTex(256, 256, (g, w) => { const gr = g.createRadialGradient(w * 0.46, w * 0.46, 0, w / 2, w / 2, w / 2); gr.addColorStop(0, 'rgba(20,20,22,0.55)'); gr.addColorStop(0.7, 'rgba(30,30,32,0.35)'); gr.addColorStop(0.82, 'rgba(210,210,215,0.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, w, w); }, true);
+          const craterMat = new THREE.MeshBasicMaterial({ map: craterTex, transparent: true, depthWrite: false });
+          for (let k = 0; k < 16; k++) { const ang = Math.random() * 6.28, d = rnd(4.5, 16), r = rnd(0.7, 2.6); const c = new THREE.Mesh(new THREE.CircleGeometry(r, 32), craterMat); c.rotation.x = -Math.PI / 2; c.position.set(Math.sin(ang) * d, -0.001, Math.cos(ang) * d); G.add(c); }
+          const earthTex = canvasTex(512, 256, (g, w, h) => { g.fillStyle = '#1e5fb8'; g.fillRect(0, 0, w, h); g.fillStyle = '#3f9a4a'; for (let k = 0; k < 14; k++) { g.beginPath(); g.ellipse(Math.random() * w, rnd(40, h - 40), rnd(20, 70), rnd(15, 45), Math.random() * 3, 0, 7); g.fill(); } g.fillStyle = 'rgba(255,255,255,0.7)'; for (let k = 0; k < 20; k++) { g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, rnd(15, 50), rnd(4, 10), 0, 0, 7); g.fill(); } });
+          const earth = new THREE.Mesh(new THREE.SphereGeometry(3, 32, 16), new THREE.MeshBasicMaterial({ map: earthTex, fog: false })); earth.position.set(-18, 14, -26); G.add(earth);
+          // a small lander parked nearby
+          const lander = new THREE.Group(), gold = new THREE.MeshStandardMaterial({ color: 0xd4a537, metalness: 0.7, roughness: 0.35 }), grey = new THREE.MeshStandardMaterial({ color: 0xbfc3c9, metalness: 0.5, roughness: 0.4 });
+          const body = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.9, 8), gold); body.position.y = 1.3; body.castShadow = true; lander.add(body);
+          const cab = new THREE.Mesh(new THREE.IcosahedronGeometry(0.7, 0), grey); cab.position.y = 2.1; cab.castShadow = true; lander.add(cab);
+          for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4, leg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.4, 6), grey); leg.position.set(Math.sin(a) * 1.05, 0.6, Math.cos(a) * 1.05); leg.rotation.set(Math.cos(a) * 0.5, 0, -Math.sin(a) * 0.5); lander.add(leg); const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.04, 10), grey); foot.position.set(Math.sin(a) * 1.35, 0.02, Math.cos(a) * 1.35); lander.add(foot); }
+          lander.position.set(6, 0, -5); G.add(lander);
+        } },
+    };
+    let sceneryName = '';
+    function disposeTree(o) { o.traverse(m => { if (m.geometry) m.geometry.dispose(); const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : []; for (const mt of mats) { if (mt.map) mt.map.dispose(); mt.dispose(); } }); }
+    function setScenery(name) {
+      const sc = SCENERY[name] || SCENERY.gym; name = SCENERY[name] ? name : 'gym';
+      if (name === sceneryName) return;
+      sceneryName = name;
+      while (envGroup.children.length) { const c = envGroup.children.pop(); disposeTree(c); }
+      sc.build(envGroup);
+      scene.background = new THREE.Color(sc.bg);
+      scene.fog = sc.fog ? new THREE.Fog(...sc.fog) : null;
+      hemi.color.setHex(sc.hemi[0]); hemi.groundColor.setHex(sc.hemi[1]); hemi.intensity = scene.environment ? sc.hemi[2] : Math.max(0.5, sc.hemi[2] * 3);
+      sun.color.setHex(sc.sun[0]); sun.intensity = sc.sun[1]; renderer.toneMappingExposure = sc.exp;
+    }
+    setScenery(deps.prefs && deps.prefs.scenery || 'gym');
 
     // ---------------------------------------------------------------- field
     const proc = new THREE.Group(); scene.add(proc);   // hand-built field, hidden once the CAD models load
@@ -4593,7 +4703,7 @@ const View3D = (() => {
     function setVisible(v) { visible = v; canvas.style.display = v ? 'block' : 'none'; }
     setCamera('orbit');
     loadCAD();
-    return { update, resize, setCamera, setVisible, canvas, get mode() { return camMode; }, get renderCost() { return renderCost; } };
+    return { update, resize, setCamera, setScenery, setVisible, SCENERY_NAMES: Object.fromEntries(Object.entries(SCENERY).map(([k, v]) => [k, v.name])), canvas, get mode() { return camMode; }, get renderCost() { return renderCost; } };
   }
   return { ensureThree, create };
 })();
@@ -6433,6 +6543,8 @@ const RobotModels = (() => {
       { t: 'check', label: 'Full-screen field', kb: 'F', checked: document.body.classList.contains('fieldFocus'), action: () => setFieldFocus(!document.body.classList.contains('fieldFocus')) },
       { t: 'h', label: 'Theme' },
       ...[['dark', 'Dark'], ['light', 'Light'], ['system', 'Match my computer']].map(([v, l]) => ({ t: 'radio', label: l, checked: (prefs.theme || 'dark') === v, action: () => { prefs.theme = v; savePrefs(); applyTheme(); } })),
+      { t: 'h', label: '3D scenery' },
+      ...[['gym', 'School gym'], ['arena', 'Competition arena'], ['outdoors', 'Outdoors (park)'], ['lab', 'Robotics lab'], ['moon', 'The Moon']].map(([v, l]) => ({ t: 'radio', label: l, checked: (prefs.scenery || 'gym') === v, action: () => { prefs.scenery = v; savePrefs(); if (v3) v3.setScenery(v); if (!prefs.view3d) set3D(true); } })),
       { t: 'h', label: '3D camera' },
       ...CAMS.map(([v, l, k]) => ({ t: 'radio', label: l, kb: k, checked: (prefs.cam || 'orbit') === v, disabled: !prefs.view3d, action: () => setSel('camSel', v) })),
       { t: 'h', label: 'Show' },
