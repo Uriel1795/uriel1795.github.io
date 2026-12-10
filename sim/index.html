@@ -293,7 +293,7 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
 .legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
 .console { font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
 .console .t { color: var(--dim); }
-.console .sys { color: var(--muted); } .console .err { color: var(--err); } .console .ev { color: #8bb6ff; }
+.console .sys { color: var(--muted); } .console .err { color: var(--err); } .console .ev { color: #8bb6ff; } .console .warn { color: var(--warn); }
 .docs h4 { margin: 12px 0 4px; font-size: 12px; color: var(--accent); text-transform: uppercase; letter-spacing: .6px; }
 .docs code { font: 12px var(--mono); color: #c3e88d; }
 .docs .row { display: grid; grid-template-columns: minmax(200px, 1.2fr) 1fr; gap: 10px; padding: 2px 0; border-bottom: 1px solid #ffffff06; font-size: 12px; }
@@ -325,7 +325,7 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
 .rform fieldset { border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px 12px; margin: 0; min-width: 0; }
 .rform legend { color: var(--accent); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; padding: 0 6px; }
 .rrow { display: grid; grid-template-columns: 1fr 120px; gap: 8px; align-items: center; margin-top: 6px; font-size: 12.5px; }
-.rrow label { color: var(--muted); }
+.rrow label { color: var(--muted); } .rrow.sub label { padding-left: 14px; }
 .rrow input, .rrow select { width: 100%; height: 28px; border-radius: 6px; border: 1px solid var(--line2); background: var(--panel2); padding: 0 8px; font-size: 13px; }
 .rrow input[type=checkbox] { width: 18px; height: 18px; justify-self: start; }
 .rrow input[type=color] { padding: 2px; }
@@ -1182,7 +1182,7 @@ const ROBOT_PRESETS_ = [
   { id: 'comp450', short: 'Comp · 6M 450rpm', name: 'Comp Bot (6-motor, 450 rpm, 3.25" wheels)', motorsPerSide: 3, cartridge: 600, extRatio: 0.75, wheelDiam: 3.25, trackWidth: 11.5, width: 14.5, length: 14.5, inertia: 0.14, color: '#7a4fd1', intakeRpm: 600, capacity: 3, image: null },
   { id: 'odom', short: 'Odom · 6M 360rpm', name: 'Odom Bot (6-motor, 360 rpm, 2.75" + tracking wheels)', motorsPerSide: 3, cartridge: 600, extRatio: 0.6, wheelDiam: 2.75, trackWidth: 11.0, width: 15, length: 15, inertia: 0.13, color: '#1f9e6e', intakeRpm: 600, capacity: 3, trackerDiam: 2.0, image: null },
 ];
-const ROBOT_DEFAULTS = { intake: true, claw: true, distanceMount: 'front', opticalMount: 'front', trackerDiam: 2.75, fwdTrackerOffset: 0, sideTrackerOffset: 0, weight: 12 };
+const ROBOT_DEFAULTS = { intake: true, claw: true, intakeSide: 'front', intakeHolds: 'both', intakeWidth: 0, clawSide: 'front', clawHolds: 'both', clawWidth: 6, height: 14, toggleArm: null, distanceMount: 'front', opticalMount: 'front', trackerDiam: 2.75, fwdTrackerOffset: 0, sideTrackerOffset: 0, weight: 12 };
 ROBOT_PRESETS_.forEach(p => { for (const k in ROBOT_DEFAULTS) if (p[k] === undefined) p[k] = ROBOT_DEFAULTS[k]; p.builtIn = true; });
 const ROBOT_PRESETS = ROBOT_PRESETS_;
 const PORTS = { left: [1, 2, 3], right: [4, 5, 6], intake: 7, arm: 8, inertial: 10, distance: 11, optical: 12, gps: 13, fwdTracker: 14, sideTracker: 15, claw: 'A' };
@@ -1208,6 +1208,9 @@ const PIN_R = 39, CUP_R = 41, PIN_H = 165, CUP_H = 165, HALF = 81;
 const GOAL_SPEC = { tall: { h: 223, r: 76 }, short: { h: 147, r: 76 }, alliance: { h: 83, r: 76 } };
 const MIDFIELD = 598; // Midfield = diamond between the four Midfield points (±598, 0), (0, ±598)
 const TOGGLE_HALF = 328; // Toggles are 656 mm long, mounted on top of the wall
+// Field CAD: the wall is 293 mm tall and the Toggle sits on top of it, 308-363 mm off the floor,
+// its field-side face ~2 mm inside the wall line. Only something at that height can touch it.
+const TOGGLE_LOW = 308, TOGGLE_FACE = 2, TOGGLE_TOL = 3;
 const pinItem = (lo, hi) => ({ kind: 'pin', lo, hi });
 const cupItem = (clearUp) => ({ kind: 'cup', clearUp });
 const itemR = (it) => it.lying !== undefined ? 55 : it.kind === 'cup' ? CUP_R : PIN_R;
@@ -1273,7 +1276,7 @@ function newRobot() {
   const p = SIM.preset, s = SIM.start, pos = startPose(s, p.length * IN);
   return {
     x: pos.x, y: pos.y, h: s.h, hCont: s.h, vl: 0, vr: 0, alliance: s.alliance,
-    W: p.width * IN, L: p.length * IN, held: [pinItem('yellow', s.alliance)], claw: false, lastRelease: 0, lastPick: 0, // one Preload Pin (SG5)
+    W: p.width * IN, L: p.length * IN, held: [Object.assign(pinItem('yellow', s.alliance), { by: preloadHolder(p) })], claw: false, lastRelease: 0, lastPick: 0, // one Preload Pin (SG5)
     fwdTrack: 0, sideTrack: 0, sideRpmL: 0, sideRpmR: 0,
   };
 }
@@ -1352,9 +1355,12 @@ function assignRoles() {
       else if (side == null && /side|horiz|lateral|perp|strafe|x ?track/.test(t)) side = rot.port;
     }
   }
+  const armPort = SIM.preset.toggleArm && SIM.preset.toggleArm.port != null ? String(SIM.preset.toggleArm.port).toUpperCase() : null;
+  if (armPort) for (let i = adis.length - 1; i >= 0; i--) if (adis[i].port === armPort) adis.splice(i, 1);
   const named = adis.find(a => /claw|clamp|grab|grip|piston|pneum|mogo|mech|clench/i.test(a.name));
   claw = named ? named.port : adis.length === 1 ? adis[0].port : null;
   for (const p of intake) { L.delete(p); R.delete(p); }
+  if (armPort && /^\d+$/.test(armPort)) { const n = +armPort; L.delete(n); R.delete(n); intake.delete(n); }
   SIM.roles = { L: [...L].sort((a, b) => a - b), R: [...R].sort((a, b) => a - b), intake: [...intake], claw, fwdTracker: fwd, sideTracker: side, src };
   for (const k in SIM.motors) applyRole(SIM.motors[k]);
   SIM.hooks.rolesChanged && SIM.hooks.rolesChanged();
@@ -1544,6 +1550,48 @@ function collideBox(r, b) {
   }
   return touched;
 }
+// ---------------------------------------------------------- Toggles
+// Which parts of the robot can reach a Toggle: each side of the frame up to its own height
+// (from the .glb when there is one), plus an optional Toggle arm that only reaches when deployed.
+const SIDE_DIR = { front: [0, 1], back: [0, -1], left: [-1, 0], right: [1, 0] };
+function sideHeight(p, side) { const e = p.edgeHeights; return (e && e[side] != null ? e[side] : (p.modelHeight || p.height || 14)) * IN; }
+function toggleArmState() {
+  const a = SIM.preset.toggleArm; if (!a || a.port == null || a.port === '') return null;
+  let up = false;
+  if (/^[A-H]$/i.test(String(a.port))) up = !!physAdi(a.port).value;
+  else { const m = SIM.motors[a.port]; up = !!m && Math.abs(m.pos) >= (a.deploy || 90); }
+  return { up, side: a.side || 'front', reach: (a.reach || 4) * IN, width: 2 * IN };
+}
+// points of the robot at Toggle height, in world coordinates
+function toggleReachPoints(r) {
+  const p = SIM.preset, hw = r.W / 2, hl = r.L / 2, pts = [];
+  const edges = { front: [[-hw, hl], [hw, hl]], back: [[-hw, -hl], [hw, -hl]], left: [[-hw, -hl], [-hw, hl]], right: [[hw, -hl], [hw, hl]] };
+  for (const side in edges) if (sideHeight(p, side) >= TOGGLE_LOW) {
+    const [[x0, y0], [x1, y1]] = edges[side];
+    for (let k = 0; k <= 8; k++) pts.push(toWorld(r, x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8));
+  }
+  const arm = toggleArmState();
+  if (arm && arm.up) {
+    const [dx, dy] = SIDE_DIR[arm.side], ex = dx ? hw : hl, tip = ex + arm.reach;
+    for (let k = -2; k <= 2; k++) { const o = k / 2 * arm.width / 2; pts.push(toWorld(r, dx ? dx * tip : o, dy ? dy * tip : o)); }
+  }
+  return pts;
+}
+function toggleContact(r) {
+  const F = SIM.field, pts = toggleReachPoints(r);
+  for (const t of F.toggles) {
+    for (const c of pts) {
+      const along = t.id === 'N' || t.id === 'S' ? c.x : c.y;
+      const d = t.id === 'N' ? FIELD_HALF - c.y : t.id === 'S' ? c.y + FIELD_HALF : t.id === 'E' ? FIELD_HALF - c.x : c.x + FIELD_HALF;
+      if (d <= TOGGLE_TOL - TOGGLE_FACE && Math.abs(along) < TOGGLE_HALF) { t.touching = true; break; }
+    }
+    // pressed against the wall under a Toggle without reaching it: say why once per run
+    if (!t.touching && SIM.prog && !SIM.prog.stopped && !(t.missRun === SIM.runId)) {
+      const under = robotCorners(r).some(c => { const along = t.id === 'N' || t.id === 'S' ? c.x : c.y, d = t.id === 'N' ? FIELD_HALF - c.y : t.id === 'S' ? c.y + FIELD_HALF : t.id === 'E' ? FIELD_HALF - c.x : c.x + FIELD_HALF; return d < 3 && Math.abs(along) < TOGGLE_HALF; });
+      if (under) { t.missRun = SIM.runId; SIM.hooks.toggleMiss && SIM.hooks.toggleMiss(t.id); }
+    }
+  }
+}
 function collide(r) {
   const F = SIM.field;
   for (const t of F.toggles) t.touching = false;
@@ -1558,11 +1606,7 @@ function collide(r) {
     for (const g of F.goals) { const push = rectCircle(r, g.x, g.y, g.r); if (push) { r.x -= push.x; r.y -= push.y; } }
     for (const l of F.loaders) collideBox(r, l.box);
   }
-  // a Toggle sits on top of the wall: pushing the wall under it moves it
-  for (const c of robotCorners(r)) for (const t of F.toggles) {
-    const along = t.id === 'N' || t.id === 'S' ? c.x : c.y, d = t.id === 'N' ? FIELD_HALF - c.y : t.id === 'S' ? c.y + FIELD_HALF : t.id === 'E' ? FIELD_HALF - c.x : c.x + FIELD_HALF;
-    if (d < 12 && Math.abs(along) < TOGGLE_HALF) t.touching = true;
-  }
+  toggleContact(r);
   // SC4: a Toggle is set once it is pushed and no Robot is touching it any more
   for (const t of F.toggles) {
     if (t.touching && SIM.prog && !SIM.prog.stopped) t.pending = r.alliance;
@@ -1589,49 +1633,90 @@ function collide(r) {
   }
 }
 // ---------------------------------------------------------- mechanisms
-function frontZone(r, e) { const l = toLocal(r, e.x, e.y); return l.y > r.L / 2 - 30 && l.y < r.L / 2 + e.r + 45 && Math.abs(l.x) < r.W / 2 - 10; }
+// Each mechanism sits on one side of the robot, has an opening of some width, and holds Pins, Cups or both.
+// It only takes a Scoring Object that is actually in its opening and touching the robot.
+const MECH_DIR = { front: [0, 1], back: [0, -1], left: [-1, 0], right: [1, 0] };
+function mechSpec(p, kind) {
+  if (!p[kind]) return null;
+  const side = p[kind + 'Side'] || 'front', holds = p[kind + 'Holds'] || 'both';
+  const across = side === 'front' || side === 'back' ? p.width : p.length;
+  const w = (p[kind + 'Width'] > 0 ? Math.min(p[kind + 'Width'], across) : Math.max(2, across - 2)) * IN;
+  return { kind, side, holds, width: w };
+}
+function mechHolds(m, it) { return m.holds === 'both' || (m.holds === 'pins' ? it.kind === 'pin' : it.kind === 'cup'); }
+function preloadHolder(p) {
+  for (const k of ['intake', 'claw']) { const m = mechSpec(p, k); if (m && mechHolds(m, { kind: 'pin' })) return k; }
+  return p.intake ? 'intake' : p.claw ? 'claw' : null;
+}
+// (out, across) of a world point relative to a side of the robot: out = distance from the centre toward that side
+function mechAxes(r, side, x, y) {
+  const l = toLocal(r, x, y), [dx, dy] = MECH_DIR[side];
+  return { out: l.x * dx + l.y * dy, across: dx ? l.y : l.x, edge: dx ? r.W / 2 : r.L / 2 };
+}
+function inMouth(r, m, e) {
+  const a = mechAxes(r, m.side, e.x, e.y);
+  return a.out - e.r <= a.edge + 15 && a.out > a.edge - 30 && Math.abs(a.across) <= m.width / 2;
+}
+function mouthPoint(r, side, extra = 35) { const [dx, dy] = MECH_DIR[side]; return toWorld(r, dx * (r.W / 2 + extra), dy * (r.L / 2 + extra)); }
+// where a held item sits, in robot-local mm (for drawing)
+function heldLocal(r, it) {
+  const mine = r.held.filter(h => h.by === it.by), i = mine.indexOf(it), side = (mechSpec(SIM.preset, it.by) || { side: 'front' }).side, [dx, dy] = MECH_DIR[side];
+  const o = (i - (mine.length - 1) / 2) * 90, inset = 60;
+  return dx ? { x: dx * (r.W / 2 - inset), y: o } : { x: o, y: dy * (r.L / 2 - inset) };
+}
 const itemName = (it) => it.kind === 'cup' ? `a cup (${it.clearUp ? 'clear' : 'gray'} side up)` : `a ${it.lo === it.hi ? it.lo : it.hi + '/' + it.lo} pin`;
 // SG6: a Robot may possess at most one Pin and one Cup
 function canTake(r, it) { return !r.held.some(h => h.kind === it.kind); }
-function stepMechanisms() {
-  const r = SIM.robot, F = SIM.field, p = SIM.preset;
-  let iv = 0;
-  if (p.intake) for (const port of SIM.roles.intake) { const m = SIM.motors[port]; if (m) { const v = m.vel / m.maxRpm; if (Math.abs(v) > Math.abs(iv)) iv = v; } }
-  const clawOn = p.claw && SIM.roles.claw ? !!physAdi(SIM.roles.claw).value : false;
-  const clawClosing = clawOn && !r.claw, clawOpening = !clawOn && r.claw;
-  // pick up the top Scoring Object of a stack touching the front of the robot
-  if ((iv > 0.3 && SIM.t - r.lastPick > 250) || clawClosing) {
-    for (const st of F.elements) {
-      if (!frontZone(r, st)) continue;
-      const top = st.items[st.items.length - 1];
-      if (!canTake(r, top)) continue;
-      st.items.pop(); delete top.lying; r.held.push(top); r.lastPick = SIM.t;
-      if (!st.items.length) F.elements.splice(F.elements.indexOf(st), 1); else st.r = Math.max(...st.items.map(itemR));
-      SIM.hooks.event && SIM.hooks.event(`Picked up ${itemName(top)}`);
-      break;
-    }
+function takeInto(r, m) {
+  const F = SIM.field;
+  for (const st of F.elements) {
+    if (!inMouth(r, m, st)) continue;
+    const top = st.items[st.items.length - 1];
+    if (!mechHolds(m, top) || !canTake(r, top)) continue;
+    st.items.pop(); delete top.lying; top.by = m.kind; r.held.push(top); r.lastPick = SIM.t;
+    if (!st.items.length) F.elements.splice(F.elements.indexOf(st), 1); else st.r = Math.max(...st.items.map(itemR));
+    SIM.hooks.event && SIM.hooks.event(`${m.kind === 'claw' ? 'Claw grabbed' : 'Intake picked up'} ${itemName(top)}`);
+    return true;
   }
-  // release: intake reversed, or claw opened
-  if (((iv < -0.3 && SIM.t - r.lastRelease > 300) || clawOpening) && r.held.length) {
-    r.lastRelease = SIM.t;
-    const front = toWorld(r, 0, r.L / 2 + 35);
+  return false;
+}
+function releaseFrom(r, m, all) {
+  const F = SIM.field, mine = () => r.held.filter(h => h.by === m.kind);
+  if (!mine().length) return;
+  const at = mouthPoint(r, m.side);
+  do {
     let goal = null;
-    for (const g of F.goals) if (Math.hypot(front.x - g.x, front.y - g.y) < g.r + 75) goal = g;
-    let it;
+    for (const g of F.goals) if (Math.hypot(at.x - g.x, at.y - g.y) < g.r + 40) goal = g;
+    const list = mine(); let it;
     if (goal) {
       const top = goal.stack[goal.stack.length - 1];
       const want = (!top || top.kind === 'cup') ? 'pin' : 'cup';      // pins nest into goals/cups, cups go over pins
-      it = r.held.find(h => h.kind === want) || r.held[r.held.length - 1];
-      r.held.splice(r.held.indexOf(it), 1);
+      it = list.find(h => h.kind === want) || list[list.length - 1];
+      r.held.splice(r.held.indexOf(it), 1); delete it.by;
       goal.stack.push(it);
       SIM.hooks.event && SIM.hooks.event(`Placed ${itemName(it)} on the ${goal.kind === 'tall' ? 'center' : goal.kind === 'alliance' ? goal.color + ' alliance' : 'neutral'} goal`);
     } else {
-      it = r.held.pop();
-      const near = F.elements.find(st => Math.hypot(st.x - front.x, st.y - front.y) < 45);
+      it = list[list.length - 1]; r.held.splice(r.held.indexOf(it), 1); delete it.by;
+      const near = F.elements.find(st => Math.hypot(st.x - at.x, st.y - at.y) < 45);
       if (near) { near.items.push(it); near.r = Math.max(...near.items.map(itemR)); }
-      else F.elements.push(makeStack(front.x, front.y, [it]));
+      else F.elements.push(makeStack(at.x, at.y, [it]));
     }
-  }
+  } while (all && mine().length);
+}
+function stepMechanisms() {
+  const r = SIM.robot, p = SIM.preset;
+  const intake = mechSpec(p, 'intake'), claw = mechSpec(p, 'claw');
+  let iv = 0;
+  if (intake) for (const port of SIM.roles.intake) { const m = SIM.motors[port]; if (m) { const v = m.vel / m.maxRpm; if (Math.abs(v) > Math.abs(iv)) iv = v; } }
+  const clawOn = claw && SIM.roles.claw ? !!physAdi(SIM.roles.claw).value : false;
+  // held items whose mechanism no longer exists stay with whatever can hold them
+  for (const h of r.held) if (!mechSpec(p, h.by)) h.by = (intake && mechHolds(intake, h)) ? 'intake' : claw ? 'claw' : 'intake';
+  // intake: spinning in pulls in what touches its rollers; spinning out pushes out what it holds
+  if (intake && iv > 0.3 && SIM.t - r.lastPick > 250) takeInto(r, intake);
+  if (intake && iv < -0.3 && SIM.t - r.lastRelease > 300 && r.held.some(h => h.by === 'intake')) { r.lastRelease = SIM.t; releaseFrom(r, intake, false); }
+  // claw: closing grabs what is in its opening; opening lets go of everything it holds
+  if (claw && clawOn && !r.claw) takeInto(r, claw);
+  if (claw && !clawOn && r.claw) releaseFrom(r, claw, true);
   r.claw = clawOn;
 }
 function inMidfield(r) {
@@ -4316,6 +4401,18 @@ const View3D = (() => {
     const robot = new THREE.Group(); scene.add(robot);
     let robotKey = '';
     let wheels = { L: [], R: [] }, roller = null, clawL = null, clawR = null, topPlate = null, bumperMats = [];
+    // Toggle arm: an orange bar at Toggle height that shows only while it is out
+    let armMesh = null;
+    function addArm(p, W, L) {
+      armMesh = null; const a = p.toggleArm; if (!a || !a.port) return;
+      const reach = (a.reach || 4) * IN * M, side = a.side || 'front', y = 0.335;
+      const along = side === 'front' || side === 'back';
+      const g = new THREE.BoxGeometry(along ? 0.05 : reach + 0.04, 0.025, along ? reach + 0.04 : 0.05);
+      armMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xf5a524, roughness: 0.5 })); armMesh.castShadow = true;
+      const off = (along ? L : W) / 2 + reach / 2 - 0.02;
+      armMesh.position.set(side === 'left' ? -off : side === 'right' ? off : 0, y, side === 'front' ? -off : side === 'back' ? off : 0);
+      armMesh.visible = false; robot.add(armMesh);
+    }
     function buildRobot() {
       robot.clear(); wheels = { L: [], R: [] }; bumperMats = []; roller = null; clawL = clawR = null; topPlate = null;
       const p = SIM.preset, W = p.width * IN * M, L = p.length * IN * M, wr = p.wheelDiam * IN * M / 2;
@@ -4323,7 +4420,8 @@ const View3D = (() => {
       const own = deps.getRobotModel ? deps.getRobotModel(p) : null;
       if (own) {
         robot.add(makeBlob(W * 1.35, L * 1.35)); robot.add(own);
-        robotKey = p.id + '|' + (deps.getRobotImage(p.id) ? deps.getRobotImage(p.id).src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(p) : '');
+        addArm(p, W, L);
+        robotKey = p.id + '|' + (deps.getRobotImage(p.id) ? deps.getRobotImage(p.id).src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(p) : '') + '|' + (SIM.preset.height || '') + '|' + JSON.stringify([SIM.preset.toggleArm || null, SIM.preset.intake, SIM.preset.intakeSide, SIM.preset.intakeWidth, SIM.preset.claw, SIM.preset.clawSide]);
         return;
       }
       const chassisMat = new THREE.MeshStandardMaterial({ color: 0xc3c9d2, metalness: 0.9, roughness: 0.32 });  // aluminium C-channel
@@ -4358,29 +4456,41 @@ const View3D = (() => {
       const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.05), new THREE.MeshBasicMaterial({ color: 0x2a5d9e })); screen.rotation.x = -Math.PI / 2; screen.position.set(0, wr + 0.186, L * 0.18); robot.add(screen);
       const bat = new THREE.Mesh(RB(0.06, 0.06, 0.12, 0.008), new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.5 })); bat.position.set(0, wr + 0.04, L * 0.3); bat.castShadow = true; robot.add(bat);
       // tower + top plate (accent colour, or uploaded picture)
-      for (const sx of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.2, 0.02), chassisMat); post.position.set(sx * (W / 2 - 0.08), wr + 0.1, -L * 0.05); post.castShadow = true; robot.add(post); }
+      const topY = Math.max(wr + 0.205, (p.height || 14) * IN * M - 0.006), postH = topY - wr - 0.005;
+      for (const sx of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.02, postH, 0.02), chassisMat); post.position.set(sx * (W / 2 - 0.08), wr + postH / 2, -L * 0.05); post.castShadow = true; robot.add(post); }
       const img = deps.getRobotImage(p.id);
       let plateMat;
       if (img && img.complete && img.naturalWidth) { const tex = new THREE.Texture(img); tex.needsUpdate = true; tex.encoding = THREE.sRGBEncoding; plateMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }); }
       else plateMat = accent;
       topPlate = new THREE.Mesh(img && img.complete && img.naturalWidth ? new THREE.BoxGeometry(W, 0.006, L) : new THREE.BoxGeometry(W - 0.14, 0.006, L * 0.45), plateMat);
-      topPlate.position.set(0, wr + 0.205, img && img.complete && img.naturalWidth ? 0 : -L * 0.05); topPlate.castShadow = true; robot.add(topPlate);
+      topPlate.position.set(0, topY, img && img.complete && img.naturalWidth ? 0 : -L * 0.05); topPlate.castShadow = true; robot.add(topPlate);
       // intake roller (front = -z)
-      const rollerGeo = new THREE.CylinderGeometry(0.022, 0.022, W * 0.7, 16); rollerGeo.rotateZ(Math.PI / 2);
-      roller = new THREE.Group(); roller.position.set(0, wr + 0.03, -L / 2 - 0.02);
-      const rm = new THREE.Mesh(rollerGeo, new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.9 })); rm.castShadow = true; roller.add(rm);
-      for (let k = 0; k < 4; k++) { const flap = new THREE.Mesh(new THREE.BoxGeometry(W * 0.68, 0.004, 0.03), new THREE.MeshStandardMaterial({ color: 0xcfd5de })); flap.rotation.x = k * Math.PI / 2; flap.position.set(0, 0, 0); flap.translateY(0.03); roller.add(flap); }
-      robot.add(roller);
-      for (const sx of [-1, 1]) { const arm = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.04, 0.1), chassisMat); arm.position.set(sx * W * 0.37, wr + 0.03, -L / 2 + 0.02); robot.add(arm); }
-      // claw fingers
-      const fingerGeo = new THREE.BoxGeometry(0.012, 0.05, 0.08);
-      clawL = new THREE.Mesh(fingerGeo, accent); clawR = new THREE.Mesh(fingerGeo, accent);
-      clawL.position.set(-0.05, wr + 0.1, -L / 2 + 0.01); clawR.position.set(0.05, wr + 0.1, -L / 2 + 0.01); clawL.castShadow = clawR.castShadow = true; robot.add(clawL, clawR);
+      // intake roller and claw, each on its own side (built facing front = -z, then turned)
+      const SIDE_ROT = { front: 0, back: Math.PI, left: Math.PI / 2, right: -Math.PI / 2 };
+      const sideDims = (side) => side === 'left' || side === 'right' ? [L, W] : [W, L];
+      if (p.intake) {
+        const [wA, lD] = sideDims(p.intakeSide), acrIn = wA / (IN * M), iw = p.intakeWidth > 0 ? Math.min(wA, p.intakeWidth * IN * M) : Math.max(0.05, wA - 2 * IN * M) * 0.95;
+        const ig = new THREE.Group(); ig.rotation.y = SIDE_ROT[p.intakeSide || 'front'] || 0; robot.add(ig);
+        const rollerGeo = new THREE.CylinderGeometry(0.022, 0.022, iw, 16); rollerGeo.rotateZ(Math.PI / 2);
+        roller = new THREE.Group(); roller.position.set(0, wr + 0.03, -lD / 2 - 0.02);
+        const rm = new THREE.Mesh(rollerGeo, new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.9 })); rm.castShadow = true; roller.add(rm);
+        for (let k = 0; k < 4; k++) { const flap = new THREE.Mesh(new THREE.BoxGeometry(iw * 0.97, 0.004, 0.03), new THREE.MeshStandardMaterial({ color: 0xcfd5de })); flap.rotation.x = k * Math.PI / 2; flap.translateY(0.03); roller.add(flap); }
+        ig.add(roller);
+        for (const sx of [-1, 1]) { const arm = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.04, 0.1), chassisMat); arm.position.set(sx * iw / 2, wr + 0.03, -lD / 2 + 0.02); ig.add(arm); }
+      }
+      if (p.claw) {
+        const [, lD] = sideDims(p.clawSide);
+        const cg = new THREE.Group(); cg.rotation.y = SIDE_ROT[p.clawSide || 'front'] || 0; robot.add(cg);
+        const fingerGeo = new THREE.BoxGeometry(0.012, 0.05, 0.08);
+        clawL = new THREE.Mesh(fingerGeo, accent); clawR = new THREE.Mesh(fingerGeo, accent);
+        clawL.position.set(-0.05, wr + 0.1, -lD / 2 + 0.01); clawR.position.set(0.05, wr + 0.1, -lD / 2 + 0.01); clawL.castShadow = clawR.castShadow = true; cg.add(clawL, clawR);
+      }
       // alliance bumpers
       for (const sx of [-1, 1]) { const bm = new THREE.MeshStandardMaterial({ color: COL.red, roughness: 0.7 }); bumperMats.push(bm); const b = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.035, L * 0.85), bm); b.position.set(sx * (W / 2 + 0.004), wr * 0.8 + 0.02, 0); robot.add(b); }
       // front arrow
-      const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.06, 3), new THREE.MeshBasicMaterial({ color: 0xffffff })); arrow.rotation.x = -Math.PI / 2; arrow.position.set(0, wr + 0.215, -L * 0.32); robot.add(arrow);
-      robotKey = p.id + '|' + (img ? img.src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(p) : '');
+      const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.06, 3), new THREE.MeshBasicMaterial({ color: 0xffffff })); arrow.rotation.x = -Math.PI / 2; arrow.position.set(0, topY + 0.01, -L * 0.32); robot.add(arrow);
+      addArm(p, W, L);
+      robotKey = p.id + '|' + (img && img.complete && img.naturalWidth ? img.src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(p) : '') + '|' + (SIM.preset.height || '') + '|' + JSON.stringify([SIM.preset.toggleArm || null, SIM.preset.intake, SIM.preset.intakeSide, SIM.preset.intakeWidth, SIM.preset.claw, SIM.preset.clawSide]);
     }
 
     // trail
@@ -4431,7 +4541,7 @@ const View3D = (() => {
       const fld = F(); if (!fld) return;
       for (const m of cadGoals) m.visible = fld.goals.length > 0;
       if (goalsBuiltFor !== fld) { buildGoals(); buildStatic(); itemMeshes.forEach(m => elGroup.remove(m)); itemMeshes.clear(); stackBlobs.forEach(b => elGroup.remove(b)); stackBlobs.clear(); }
-      const img = deps.getRobotImage(SIM.preset.id); const key = SIM.preset.id + '|' + (img && img.complete && img.naturalWidth ? img.src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(SIM.preset) : '');
+      const img = deps.getRobotImage(SIM.preset.id); const key = SIM.preset.id + '|' + (img && img.complete && img.naturalWidth ? img.src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(SIM.preset) : '') + '|' + (SIM.preset.height || '') + '|' + JSON.stringify([SIM.preset.toggleArm || null, SIM.preset.intake, SIM.preset.intakeSide, SIM.preset.intakeWidth, SIM.preset.claw, SIM.preset.clawSide]);
       if (key !== robotKey) buildRobot();
       // robot pose
       const r = SIM.robot;
@@ -4441,9 +4551,10 @@ const View3D = (() => {
       const aL = sideAngle('L'), aR = sideAngle('R');
       wheels.L.forEach(w => w.rotation.x = -aL); wheels.R.forEach(w => w.rotation.x = -aR);
       const im = SIM.motors[SIM.roles.intake[0]]; if (roller && im) roller.rotation.x = -im.pos * Math.PI / 180 * 0.5;
-      const clawOn = SIM.adi && SIM.adi.A && SIM.adi.A.value;
+      const clawOn = SIM.roles && SIM.roles.claw && SIM.adi[SIM.roles.claw] && SIM.adi[SIM.roles.claw].value;
       if (clawL) { const tgt = clawOn ? 0.03 : 0.06; clawL.position.x += (-tgt - clawL.position.x) * Math.min(1, dt * 12); clawR.position.x += (tgt - clawR.position.x) * Math.min(1, dt * 12); }
       bumperMats.forEach(m => m.color.setHex(r.alliance === 'blue' ? COL.blue : COL.red));
+      if (armMesh) { const st = typeof toggleArmState === 'function' ? toggleArmState() : null; armMesh.visible = !!(st && st.up); }
       // toggles
       for (const ct of cadToggles) { const t = fld.toggles.find(q => q.id === ct.id); if (t) ct.mesh.material.color.setHex(t.owner === 'red' ? COL.red : t.owner === 'blue' ? COL.blue : COL.yellow); }
       for (const m of toggleMeshes) { const t = m._t; const c = t.owner === 'red' ? COL.red : t.owner === 'blue' ? COL.blue : COL.yellow; m.material.color.setHex(c); m.material.emissive && m.material.emissive.setHex(t.pending ? 0x333333 : 0); const horiz = t.id === 'N' || t.id === 'S'; const ang = t.owner === 'red' ? 2.094 : t.owner === 'blue' ? -2.094 : 0; if (horiz) m.rotation.x += (ang - m.rotation.x) * 0.2; else m.rotation.z += (ang - m.rotation.z) * 0.2; }
@@ -4454,7 +4565,7 @@ const View3D = (() => {
         const sz = st.r * M * 3.2; b.scale.set(sz, 1, sz); b.position.copy(P(st.x, st.y, 0.0015)); b._seen = frameNo;
       }
       stackBlobs.forEach((b, st) => { if (b._seen !== frameNo) { elGroup.remove(b); stackBlobs.delete(st); } });
-      r.held.forEach((it, i) => { const m = itemMesh(it); const w = toWorld(r, (i - (r.held.length - 1) / 2) * 90, r.L / 2 - 70); m.position.copy(P(w.x, w.y, wr + 0.05)); m.rotation.set(0, 0, 0); });
+      r.held.forEach((it) => { const m = itemMesh(it); const l = heldLocal(r, it), w = toWorld(r, l.x, l.y); m.position.copy(P(w.x, w.y, wr + 0.05)); m.rotation.set(0, 0, 0); });
       for (const gl of fld.goals) placeStack(gl.stack, gl.x, gl.y, gl.h * M, gl.stack[0] && gl.stack[0].kind === 'pin');
       itemMeshes.forEach((m, it) => { if (m._seen !== frameNo) { elGroup.remove(m); itemMeshes.delete(it); } });
       // trail
@@ -4566,6 +4677,28 @@ const RobotModels = (() => {
     outer.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     return { obj: outer, size };                                  // size in metres: x = width, z = length, y = height
   }
+  // Height (inches) of the robot within 1" of each side of its frame: what can reach a wall-top Toggle.
+  function edgeHeights(p) {
+    const c = cache.get(p.id); if (!c || !c.scene) return null;
+    const { obj } = prepared(c.scene, p.model);
+    const box = new THREE.Box3().setFromObject(obj), band = 0.0254, v = new THREE.Vector3();
+    const h = { front: 0, back: 0, left: 0, right: 0 };
+    let total = 0; obj.traverse(o => { if (o.isMesh && o.geometry.attributes.position) total += o.geometry.attributes.position.count; });
+    const stride = Math.max(1, Math.floor(total / 400000));
+    obj.traverse(o => {
+      if (!o.isMesh || !o.geometry.attributes.position) return;
+      const pos = o.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i += stride) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+        if (v.z - box.min.z < band) h.front = Math.max(h.front, v.y);   // front of the robot is -z
+        if (box.max.z - v.z < band) h.back = Math.max(h.back, v.y);
+        if (v.x - box.min.x < band) h.left = Math.max(h.left, v.y);
+        if (box.max.x - v.x < band) h.right = Math.max(h.right, v.y);
+      }
+    });
+    for (const k in h) h[k] = Math.round(h[k] / 0.0254 * 10) / 10;
+    return h;
+  }
   // For the 3D view: null until loaded (then the key changes and the robot is rebuilt).
   function key(p) {
     if (!p || !p.model) return '';
@@ -4641,7 +4774,7 @@ const RobotModels = (() => {
   }
   async function remove(id) { cache.delete(id); try { await del(id); } catch (e) { } }
   async function copy(fromId, toId) { const b = await getBuf(fromId); if (b) await put(toId, b); }
-  return { add, remove, copy, load, key, object, topDown, preview, prepared, cache, UNIT, UNIT_NAMES, guessUnits };
+  return { add, remove, copy, load, key, object, topDown, preview, prepared, edgeHeights, cache, UNIT, UNIT_NAMES, guessUnits };
 })();
 
 // ============================================================================
@@ -4945,6 +5078,13 @@ const RobotModels = (() => {
       conSys(`⚠ ${nm ? nm + ' (port ' + m.port + ')' : 'The motor on port ' + m.port} was told to spin at ${v} ("not a number"), so it was stopped. ` +
         `Check the value you pass to spin(): it usually comes from dividing by zero (like error / fabs(error) when the error reaches 0), ` +
         `the square root of a negative number, or a variable that was never given a value.`, 'err');
+    };
+    SIM.hooks.toggleMiss = (id) => {
+      const wall = { N: 'North', E: 'East', S: 'South', W: 'West' }[id], p = SIM.preset;
+      const tall = p.edgeHeights ? Math.max(p.edgeHeights.front, p.edgeHeights.back, p.edgeHeights.left, p.edgeHeights.right) : (p.height || 14);
+      conSys(`The robot is against the ${wall} wall under the Toggle, but nothing on it reaches the Toggle (12.1" up, on top of the wall)` +
+        (p.toggleArm ? `. Is the Toggle arm on ${/^\d+$/.test(p.toggleArm.port) ? 'motor port ' + p.toggleArm.port + ' raised' : '3-wire port ' + p.toggleArm.port + ' extended'}, and does it stick out of the side facing the wall?`
+          : `: this robot is ${tall}" tall on that side. Give it a Toggle arm in Robot → Edit robots, or make it taller.`), 'warn');
     };
     clearRunMarks();
     $('#console').innerHTML = ''; conLine = null; conCount = 0;
@@ -5331,7 +5471,7 @@ const RobotModels = (() => {
     // elements
     for (const e of F.elements) drawStack(c, e);
     drawRobot(c, SIM.robot);
-    { const r = SIM.robot; r.held.forEach((it, i) => { const w = toWorld(r, (i - (r.held.length - 1) / 2) * 90, r.L / 2 - 60); const [x, y] = P2(w.x, w.y); drawItem(c, x, y, it, 1, true); }); }
+    { const r = SIM.robot; r.held.forEach((it) => { const l = heldLocal(r, it), w = toWorld(r, l.x, l.y); const [x, y] = P2(w.x, w.y); drawItem(c, x, y, it, 1, true); }); }
     // measure
     if (measure.on && measure.pt) {
       const r = SIM.robot; const [ax, ay] = P2(r.x, r.y), [bx, by] = P2(measure.pt.x, measure.pt.y);
@@ -5386,8 +5526,9 @@ const RobotModels = (() => {
       c.fillStyle = '#3a404c'; rr(c, -W / 2 + wheelW * 0.9, -L / 2, W - wheelW * 1.8, L, 4); c.fill();
       c.fillStyle = '#262a33'; rr(c, -W / 2 + wheelW * 1.4, -L / 2 + L * 0.18, W - wheelW * 2.8, L * 0.62, 3); c.fill();
       c.fillStyle = preset.color; c.fillRect(-W / 2 + wheelW * 1.4, L * 0.22, W - wheelW * 2.8, L * 0.12);
-      c.fillStyle = '#cfd5de'; c.fillRect(-W * 0.32, -L / 2 - L * 0.06, W * 0.64, L * 0.07);
-      c.fillStyle = clawOn ? '#22c55e' : '#8b93a7'; c.fillRect(-W * 0.08, -L / 2 + L * 0.03, W * 0.16, L * 0.1);
+      const onSide = (side, f) => { c.save(); c.rotate({ front: 0, right: Math.PI / 2, back: Math.PI, left: -Math.PI / 2 }[side || 'front']); const sw = side === 'left' || side === 'right'; f(sw ? L : W, sw ? W : L); c.restore(); };
+      if (preset.intake) onSide(preset.intakeSide, (w, l) => { const acr = (preset.intakeSide === 'left' || preset.intakeSide === 'right') ? preset.length : preset.width, iw = preset.intakeWidth > 0 ? w * Math.min(1, preset.intakeWidth / acr) : w * Math.max(0.2, (acr - 2) / acr); c.fillStyle = '#cfd5de'; c.fillRect(-iw / 2, -l / 2 - l * 0.06, iw, l * 0.07); });
+      if (preset.claw) onSide(preset.clawSide, (w, l) => { c.fillStyle = clawOn ? '#22c55e' : '#8b93a7'; c.fillRect(-w * 0.08, -l / 2 + l * 0.03, w * 0.16, l * 0.1); });
       c.fillStyle = '#ffffffcc'; c.beginPath(); c.moveTo(0, -L * 0.3); c.lineTo(W * 0.12, -L * 0.1); c.lineTo(-W * 0.12, -L * 0.1); c.closePath(); c.fill();
     }
     c.strokeStyle = alliance === 'red' ? '#ff5a5f' : '#4c8dff'; c.lineWidth = Math.max(1.5, W * 0.03); rr(c, -W / 2, -L / 2, W, L, 4); c.stroke();
@@ -5395,7 +5536,14 @@ const RobotModels = (() => {
   function drawRobot(c, r) {
     const [x, y] = P2(r.x, r.y);
     c.save(); c.translate(x, y); c.rotate(r.h * Math.PI / 180);
-    drawRobotShape(c, SIM.preset, r.W * K, r.L * K, r.alliance, robotImg(SIM.preset.id), physAdiVal('A'));
+    drawRobotShape(c, SIM.preset, r.W * K, r.L * K, r.alliance, robotImg(SIM.preset.id), SIM.roles && SIM.roles.claw ? physAdiVal(SIM.roles.claw) : false);
+    const arm = typeof toggleArmState === 'function' ? toggleArmState() : null;
+    if (arm && arm.up) {
+      const W = r.W * K, L = r.L * K, rc = arm.reach * K, wd = arm.width * K;
+      c.fillStyle = '#f5a524'; c.strokeStyle = '#1b1e25'; c.lineWidth = 1;
+      const R = { front: [-wd / 2, -L / 2 - rc, wd, rc], back: [-wd / 2, L / 2, wd, rc], left: [-W / 2 - rc, -wd / 2, rc, wd], right: [W / 2, -wd / 2, rc, wd] }[arm.side];
+      c.fillRect(...R); c.strokeRect(...R);
+    }
     c.restore();
   }
   function physAdiVal(p) { return SIM.adi && SIM.adi[p] && SIM.adi[p].value; }
@@ -5684,6 +5832,7 @@ const RobotModels = (() => {
     if (!SIM.running) { resetSim(); }
     $('#stRobot').textContent = `${p.builtIn ? '' : p.name + ' · '}${p.motorsPerSide * 2}-motor · ${Math.round(p.cartridge * p.extRatio)} rpm · ${p.wheelDiam}" wheels`;
     const proj = currentProject(); if (proj && proj.robot !== p.id) { proj.robot = p.id; persistSoon(); }
+    if (p.model && !p.edgeHeights) RobotModels.load(p.id).then(() => { const h = RobotModels.edgeHeights(p); if (h) { p.edgeHeights = h; saveCustomRobots(); } }).catch(() => { });
   }
   function renderStartSel() {
     const sel = $('#startSel'); sel.innerHTML = '';
@@ -5750,7 +5899,9 @@ const RobotModels = (() => {
   }
   const teethFromRatio = (r) => { const pairs = [[36, 48], [36, 60], [48, 36], [60, 36], [36, 72], [12, 36], [36, 84], [84, 36], [60, 48], [48, 60]]; for (const [a, b] of pairs) if (Math.abs(a / b - r) < 1e-3) return [a, b]; return r === 1 ? [36, 36] : [Math.round(36 * r), 36]; };
   let editId = null;
-  function renderRobotModal() {
+  let robotRendering = false;
+  function renderRobotModal() { if (robotRendering) return; robotRendering = true; try { renderRobotModal_(); } finally { robotRendering = false; } }
+  function renderRobotModal_() {
     editId = editId && ROBOT_PRESETS.some(p => p.id === editId) ? editId : SIM.preset.id;
     const cards = $('#robotCards'); cards.innerHTML = '';
     for (const p of ROBOT_PRESETS) {
@@ -5796,6 +5947,7 @@ const RobotModels = (() => {
     if (c && c.scene) {
       const { size } = RobotModels.prepared(c.scene, p.model);
       p.width = Math.round(size.x / 0.0254 * 10) / 10; p.length = Math.round(size.z / 0.0254 * 10) / 10; p.modelHeight = Math.round(size.y / 0.0254 * 10) / 10;
+      p.edgeHeights = RobotModels.edgeHeights(p);
       if (p.trackWidth > p.width) p.trackWidth = Math.max(6, Math.round((p.width - 1.5) * 4) / 4);
       const url = RobotModels.topDown(p); if (url) { robotImages[p.id] = url; save(LS.images, robotImages); }
     }
@@ -5828,7 +5980,7 @@ const RobotModels = (() => {
     $('#glbZup').onchange = (e) => { p.model.zUp = e.target.checked; modelChanged(p); };
     $('#glbRemove').onclick = async () => {
       if (!(await ask({ title: 'Remove model', message: `Remove <b>${esc(p.model.file)}</b> from this robot? Its size stays as it is.`, ok: 'Remove', danger: true }))) { $('#robotModal').classList.add('open'); return; }
-      await RobotModels.remove(p.id); delete p.model; delete robotImages[p.id]; save(LS.images, robotImages);
+      await RobotModels.remove(p.id); delete p.model; delete p.edgeHeights; delete p.modelHeight; delete robotImages[p.id]; save(LS.images, robotImages);
       saveCustomRobots(); if (SIM.preset.id === p.id) setRobot(p.id); renderRobotModal(); $('#robotModal').classList.add('open');
     };
   }
@@ -5839,6 +5991,10 @@ const RobotModels = (() => {
     const opt = (v, list) => list.map(([val, lab]) => `<option value="${val}" ${String(v) === String(val) ? 'selected' : ''}>${lab}</option>`).join('');
     const num = (k, v, step = 0.25, min = 0, max = 99) => `<input type="number" data-k="${k}" value="${v}" step="${step}" min="${min}" max="${max}" ${ro}>`;
     const wheelRpm = p.cartridge * p.extRatio, top = wheelRpm * Math.PI * p.wheelDiam / 60;
+    const arm = p.toggleArm || {};
+    const mechRows = (k) => `<div class="rrow sub"><label>${k === 'intake' ? 'Intake' : 'Claw'} is on the</label><select data-k="${k}Side" ${ro}>${opt(p[k + 'Side'] || 'front', [['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']])}</select></div>
+        <div class="rrow sub"><label>It can hold</label><select data-k="${k}Holds" ${ro}>${opt(p[k + 'Holds'] || 'both', [['both', 'Pins and Cups'], ['pins', 'Pins only'], ['cups', 'Cups only']])}</select></div>
+        <div class="rrow sub"><label>Opening width (in${k === 'intake' ? ', 0 = full side' : ''})</label>${num(k + 'Width', p[k + 'Width'] || 0, 0.25, 0, 18)}</div>`;
     const warns = [];
     if (p.length > 18 || p.width > 18) warns.push('Starting size is over the 18" limit (SG1).');
     if (p.trackWidth > p.width) warns.push('Track width is wider than the robot.');
@@ -5864,8 +6020,20 @@ const RobotModels = (() => {
       </fieldset>
       <fieldset><legend>Mechanisms</legend>
         <div class="rrow"><label>Intake (motor named Intake / Roller)</label><input type="checkbox" data-k="intake" ${p.intake ? 'checked' : ''} ${ro}></div>
+        ${p.intake ? mechRows('intake') : ''}
         <div class="rrow"><label>Claw (pneumatic / digital out)</label><input type="checkbox" data-k="claw" ${p.claw ? 'checked' : ''} ${ro}></div>
-        <div class="rrow"><label>Holds at most</label><span class="note">1 Pin + 1 Cup (rule SG6)</span></div>
+        ${p.claw ? mechRows('claw') : ''}
+        <div class="rrow"><label>Holds at most</label><span class="note">1 Pin + 1 Cup in total (rule SG6)</span></div>
+        <div class="note" style="grid-column:1/3">A mechanism only takes a Pin or Cup that is inside its opening and touching that side of the robot: the intake while it spins in, the claw as it closes. Spinning the intake out or opening the claw puts down what that mechanism holds, onto a Goal if one is right there.</div>
+      </fieldset>
+      <fieldset><legend>Reaching the Toggles</legend>
+        ${p.edgeHeights ? `<div class="rrow"><label>Height at each side (from the model)</label><span class="note">front ${p.edgeHeights.front}" · back ${p.edgeHeights.back}" · left ${p.edgeHeights.left}" · right ${p.edgeHeights.right}"</span></div>`
+          : `<div class="rrow"><label>Robot height (in)</label>${num('height', p.height || 14, 0.25, 4, 24)}</div>`}
+        <div class="rrow"><label>Toggle arm port</label><select data-k="armPort" ${ro}>${opt(arm.port ?? '', [['', 'None'], ...'ABCDEFGH'.split('').map(c => [c, '3-wire ' + c + ' (piston)']), ...Array.from({ length: 21 }, (_, i) => [String(i + 1), 'Motor port ' + (i + 1)])])}</select></div>
+        ${arm.port ? `<div class="rrow"><label>Arm sticks out of the</label><select data-k="armSide" ${ro}>${opt(arm.side || 'front', [['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']])}</select></div>
+        <div class="rrow"><label>Reach past the frame (in)</label>${num('armReach', arm.reach || 4, 0.25, 0.5, 12)}</div>
+        ${/^\d+$/.test(arm.port) ? `<div class="rrow"><label>Up after the motor turns (°)</label>${num('armDeploy', arm.deploy || 90, 5, 5, 3600)}</div>` : ''}` : ''}
+        <div class="note" style="grid-column:1/3">The Toggles sit on top of the wall, 12.1" to 14.3" off the floor. A side of the robot at least 12.1" tall touches one when it is pressed against the wall under it; a shorter robot needs an arm${arm.port ? (/^\d+$/.test(arm.port) ? ' (up while the motor is turned past that angle)' : ' (out while the piston is extended)') : ''}. Your code still has to declare the ${arm.port ? (/^\d+$/.test(arm.port) ? 'motor' : 'digital out') : 'arm\'s device'} on that port.</div>
       </fieldset>
       <fieldset><legend>Sensor mounting</legend>
         <div class="rrow"><label>Distance sensor faces</label><select data-k="distanceMount" ${ro}>${opt(p.distanceMount, [['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']])}</select></div>
@@ -5882,6 +6050,12 @@ const RobotModels = (() => {
       const k = el.dataset.k; let v = el.type === 'checkbox' ? el.checked : el.value;
       if (el.type === 'number' || ['motorsPerSide', 'cartridge', 'wheelDiam', 'trackerDiam'].includes(k)) v = parseFloat(v);
       if (typeof v === 'number' && !isFinite(v)) return;
+      if (k.startsWith('arm')) {
+        const a = p.toggleArm || { side: 'front', reach: 4, deploy: 90 };
+        if (k === 'armPort') { if (v === '') { p.toggleArm = null; } else { a.port = v; p.toggleArm = a; } }
+        else { a[{ armSide: 'side', armReach: 'reach', armDeploy: 'deploy' }[k]] = v; p.toggleArm = a; }
+        saveCustomRobots(); if (SIM.preset.id === p.id) { SIM.preset = p; if (!SIM.running) resetSim(); } renderRobotModal(); return;
+      }
       p[k] = v;
       if (k === 'motorTeeth' || k === 'wheelTeeth') p.extRatio = Math.max(0.05, (p.motorTeeth || 36) / (p.wheelTeeth || 36));
       if (k === 'weight') delete p.inertia;
