@@ -1210,6 +1210,7 @@ const MIDFIELD = 598; // Midfield = diamond between the four Midfield points (±
 const TOGGLE_HALF = 328; // Toggles are 656 mm long, mounted on top of the wall
 // Field CAD: the wall is 293 mm tall and the Toggle sits on top of it, 308-363 mm off the floor,
 // its field-side face ~2 mm inside the wall line. Only something at that height can touch it.
+const TOGGLE_FACES = [null, 'red', 'blue'];
 const TOGGLE_LOW = 308, TOGGLE_FACE = 2, TOGGLE_TOL = 3;
 const pinItem = (lo, hi) => ({ kind: 'pin', lo, hi });
 const cupItem = (clearUp) => ({ kind: 'cup', clearUp });
@@ -1223,7 +1224,7 @@ function buildField() {
     G(-1196, -598, 'alliance', 'red'), G(-598, -1196, 'alliance', 'red'), G(598, 1196, 'alliance', 'blue'), G(1196, 598, 'alliance', 'blue'),
   ];
   for (const g of goals) if (g.color === 'neutral') g.stack.push(pinItem('yellow', 'yellow'));
-  const toggles = ['N', 'E', 'S', 'W'].map(id => ({ id, owner: null, pending: null, touching: false,
+  const toggles = ['N', 'E', 'S', 'W'].map(id => ({ id, owner: null, pending: null, touching: false, turns: 0,
     x: id === 'E' ? FIELD_HALF : id === 'W' ? -FIELD_HALF : 0, y: id === 'N' ? FIELD_HALF : id === 'S' ? -FIELD_HALF : 0 }));
   // Loaders: 137 x 112 mm boxes against the side walls, sticking 95 mm into the field
   const loaders = [[-1, 1493, 'red'], [-1, -1493, 'red'], [1, 1493, 'blue'], [1, -1493, 'blue']].map(([sx, y, color]) => ({
@@ -1609,8 +1610,12 @@ function collide(r) {
   toggleContact(r);
   // SC4: a Toggle is set once it is pushed and no Robot is touching it any more
   for (const t of F.toggles) {
-    if (t.touching && SIM.prog && !SIM.prog.stopped) t.pending = r.alliance;
-    else if (!t.touching && t.pending) { if (t.owner !== t.pending) { t.owner = t.pending; SIM.hooks.event && SIM.hooks.event(`Toggle ${t.id} set to ${t.owner}`); } t.pending = null; }
+    // a Toggle is a three-sided prism (yellow, red, blue): each push turns it one face, yellow -> red -> blue -> yellow
+    if (t.touching && SIM.prog && !SIM.prog.stopped) t.pending = true;
+    else if (!t.touching && t.pending) {
+      t.turns++; t.owner = TOGGLE_FACES[t.turns % 3]; t.pending = null;
+      SIM.hooks.event && SIM.hooks.event(`Toggle ${t.id} turned to ${t.owner || 'yellow (neutral)'}`);
+    }
   }
   for (const e of F.elements) {
     if (e.held) continue;
@@ -2924,7 +2929,7 @@ void autonomous(void) {
   turnTo(0, 70);
   driveInches(${a.north}, 90);
   turnTo(270, 70);
-  driveInches(${a.toggle}, 70);     // push the wall under the West Toggle
+  driveInches(${a.toggle}, 70);     // push the West Toggle once: yellow -> red
   driveInches(-${a.off}, 70);       // a Toggle only counts once nothing touches it
 }
 
@@ -3511,7 +3516,7 @@ void autonomous() {
 	turn_to(0);
 	drive_inches(${a.north});
 	turn_to(270);
-	drive_inches(${a.toggle});    // push the wall under the West Toggle
+	drive_inches(${a.toggle});    // push the West Toggle once: yellow -> red
 	drive_inches(-${a.off});      // a Toggle only counts once nothing touches it
 }
 
@@ -4557,7 +4562,7 @@ const View3D = (() => {
       if (armMesh) { const st = typeof toggleArmState === 'function' ? toggleArmState() : null; armMesh.visible = !!(st && st.up); }
       // toggles
       for (const ct of cadToggles) { const t = fld.toggles.find(q => q.id === ct.id); if (t) ct.mesh.material.color.setHex(t.owner === 'red' ? COL.red : t.owner === 'blue' ? COL.blue : COL.yellow); }
-      for (const m of toggleMeshes) { const t = m._t; const c = t.owner === 'red' ? COL.red : t.owner === 'blue' ? COL.blue : COL.yellow; m.material.color.setHex(c); m.material.emissive && m.material.emissive.setHex(t.pending ? 0x333333 : 0); const horiz = t.id === 'N' || t.id === 'S'; const ang = t.owner === 'red' ? 2.094 : t.owner === 'blue' ? -2.094 : 0; if (horiz) m.rotation.x += (ang - m.rotation.x) * 0.2; else m.rotation.z += (ang - m.rotation.z) * 0.2; }
+      for (const m of toggleMeshes) { const t = m._t; const c = t.owner === 'red' ? COL.red : t.owner === 'blue' ? COL.blue : COL.yellow; m.material.color.setHex(c); m.material.emissive && m.material.emissive.setHex(t.pending ? 0x333333 : 0); const horiz = t.id === 'N' || t.id === 'S'; const ang = (t.turns || 0) * 2.094; if (horiz) m.rotation.x += (ang - m.rotation.x) * 0.2; else m.rotation.z += (ang - m.rotation.z) * 0.2; }
       // stacks on the floor, held items, and stacks on goals
       for (const st of fld.elements) {
         placeStack(st.items, st.x, st.y, 0, false);
