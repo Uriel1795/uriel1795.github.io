@@ -21,7 +21,8 @@
 <script src="https://cdn.jsdelivr.net/npm/acorn@8.12.1/dist/acorn.js"></script>
 <style>
 :root {
-  --bg: #0d0f13; --panel: #151820; --panel2: #1b1f29; --line: #272c38; --line2: #333a49;
+  --bg: #12151b; --panel: #191c24; --panel2: #20242f; --line: #2b303d; --line2: #384052;
+  --sel: #33507e; --selText: #ffffff; --codeBg: #12151c; --hover: #2a3142; --menuBg: #1f2330; --overlay: #191c24e6;
   --text: #e6e8ee; --muted: #8b93a7; --dim: #5d6579;
   --accent: #f5a524; --run: #22c55e; --stop: #ef4444; --blue: #3b82f6; --red: #e5484d; --warn: #f5a524; --err: #ff5d5d;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
@@ -44,7 +45,7 @@ button { cursor: pointer; }
 .sel, .btn { height: 28px; border-radius: 6px; border: 1px solid var(--line2); background: var(--panel2); padding: 0 9px; }
 .sel { padding-right: 4px; max-width: 170px; }
 #projSel { max-width: 150px; }
-.btn:hover { border-color: #4a5366; background: #222735; }
+.btn:hover { border-color: #4a5366; background: var(--hover); }
 .btn.primary { background: var(--accent); color: #111; border-color: transparent; font-weight: 600; }
 .btn.run { background: var(--run); color: #062b12; border-color: transparent; font-weight: 700; }
 .btn.stop { background: transparent; color: var(--stop); border-color: #5b2a2e; font-weight: 600; }
@@ -55,6 +56,52 @@ button { cursor: pointer; }
 .chk { display: flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; }
 
 [hidden] { display: none !important; }
+/* text selection: clearly visible in both themes */
+::selection { background: var(--sel); color: var(--selText); }
+.CodeMirror-selected, .CodeMirror-focused .CodeMirror-selected { background: var(--sel) !important; }
+.CodeMirror-line::selection, .CodeMirror-line > span::selection, .CodeMirror-line > span > span::selection { background: var(--sel) !important; }
+.cm-matchhighlight, .CodeMirror-matchingbracket { outline: 1px solid var(--accent); color: inherit !important; }
+
+.cm-s-material-darker .cm-comment { color: #8790a6 !important; }   /* brighter comments: readable on the selection too */
+
+/* ---------- light theme ---------- */
+body.light {
+  --bg: #eef0f3; --panel: #ffffff; --panel2: #f4f5f8; --line: #dfe2e8; --line2: #cbd0d9;
+  --text: #1b2130; --muted: #566074; --dim: #8a92a3;
+  --accent: #c97a00; --run: #16a34a; --stop: #dc2626; --blue: #2563eb; --red: #dc2f3c; --warn: #b45309; --err: #c62828;
+  --sel: #b9d3ff; --selText: #0b1220; --codeBg: #f6f7fa; --hover: #e9edf4; --menuBg: #ffffff; --overlay: #ffffffe6;
+  color-scheme: light;
+}
+body.light .btn:hover { border-color: #aeb6c4; background: var(--hover); }
+body.light .btn.run { color: #fff; } body.light .btn.stop { border-color: #f1b7b7; } body.light .btn.stop:hover { background: #fdecec; }
+body.light .chip:hover, body.light .chip.open, body.light .card:hover { border-color: #aeb6c4; }
+body.light .menu, body.light .CodeMirror-hints { background: var(--menuBg); box-shadow: 0 18px 50px #0002; }
+body.light .menu .mi:hover:not(:disabled), body.light .askSug button:hover, body.light .askSug button.on { background: var(--hover); }
+body.light .menu .mi.danger { color: var(--err); }
+body.light .seg, body.light .fieldTools .btn, body.light .fieldTools .btn.fsBtn, body.light .camSel { background: var(--overlay); }
+body.light .lmain { color: #2a3142; } body.light .lmain h1, body.light .lmain h3, body.light .ltable th { color: #111827; }
+body.light .lmain code { background: #eceff4; color: #9a4f00; }
+body.light .lcode, body.light .lsvg { background: var(--codeBg); color: #1f2937; }
+body.light .hl-c { color: #7b8496; } body.light .hl-s { color: #2e7d32; } body.light .hl-n { color: #b45309; } body.light .hl-k { color: #7c3aed; } body.light .hl-p { color: #0369a1; }
+body.light .lsvg svg text[fill="#c9d1e0"], body.light .lsvg svg text[fill="#8b93a7"] { fill: #475063; }
+body.light .lnav .done, body.light .ctrlOk { color: #15803d; }
+body.light .pill { background: #ffffffdd; } body.light .pill.red { color: #c62828; } body.light .pill.blue { color: #1d4ed8; }
+body.light .hint { background: var(--overlay); }
+body.light .CodeMirror-lint-tooltip { background: #fff; }
+body.light .prob:hover { background: #0000000a; }
+body.light .docs code { color: #2e7d32; }
+body.light .console .ev { color: #1d4ed8; }
+body.light .ctrlMap .cc { color: #9a5b00; } body.light .ctrlNone { color: #b9c0cc; }
+body.light .modalBg { background: #0005; } body.light .modal { box-shadow: 0 30px 80px #0003; }
+body.light #glbPreview { background: radial-gradient(circle at 50% 40%, #ffffff, #dde2ea); }
+body.light .emptyPill { color: #9a5b00; }
+body.light .CodeMirror { background: #ffffff; color: #1f2937; }
+body.light .cm-s-default .CodeMirror-gutters { background: var(--panel2) !important; border-right: 1px solid var(--line); }
+body.light .cm-s-default .CodeMirror-activeline-background { background: #f2f5fb !important; }
+body.light .cm-s-default .cm-keyword { color: #7c3aed; } body.light .cm-s-default .cm-type { color: #0369a1; }
+body.light .cm-s-default .cm-string { color: #2e7d32; } body.light .cm-s-default .cm-number { color: #b45309; }
+body.light .cm-s-default .cm-comment { color: #7b8496; } body.light .cm-s-default .cm-meta { color: #a21caf; }
+
 .archBack { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line2); color: var(--muted); font-size: 12px; text-decoration: none; white-space: nowrap; margin-right: 4px; }
 .archBack:hover { color: var(--text); border-color: #4a5366; }
 /* menu bar */
@@ -70,10 +117,10 @@ button { cursor: pointer; }
 .chip .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .runbar { display: flex; gap: 6px; padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--line); }
 .btn.icon { width: 32px; padding: 0; }
-.menu { position: fixed; z-index: 90; min-width: 250px; max-width: 360px; max-height: calc(100vh - 70px); overflow: auto; background: #1b1f29; border: 1px solid var(--line2); border-radius: 10px; padding: 6px; box-shadow: 0 18px 50px #000b; }
+.menu { position: fixed; z-index: 90; min-width: 250px; max-width: 360px; max-height: calc(100vh - 70px); overflow: auto; background: var(--menuBg); border: 1px solid var(--line2); border-radius: 10px; padding: 6px; box-shadow: 0 18px 50px #000b; }
 .menu .mh { padding: 8px 10px 4px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .7px; color: var(--dim); }
 .menu .mi { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; color: var(--text); padding: 6px 10px; border-radius: 6px; font-size: 13px; }
-.menu .mi:hover:not(:disabled) { background: #2a3142; }
+.menu .mi:hover:not(:disabled) { background: var(--hover); }
 .menu .mi:disabled { color: var(--dim); cursor: default; }
 .menu .mi .ck { color: var(--accent); font-size: 12px; text-align: center; }
 .menu .mi .sub { display: block; color: var(--muted); font-size: 11.5px; margin-top: 1px; }
@@ -4634,11 +4681,22 @@ const RobotModels = (() => {
   let dirtySinceBuild = true;
   const savePrefs = () => save(LS.prefs, prefs);
   SIM.emptyField = !!prefs.emptyField;
+  // ---- theme: dark (default), light, or follow the computer's setting
+  const sysLight = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+  function themeIsLight() { return prefs.theme === 'light' || (prefs.theme === 'system' && sysLight && sysLight.matches); }
+  function applyTheme() {
+    const light = themeIsLight();
+    document.body.classList.toggle('light', light);
+    if (typeof editor !== 'undefined' && editor) editor.setOption('theme', light ? 'default' : 'material-darker');
+    try { drawField && drawField(); } catch (e) { }
+  }
+  document.body.classList.toggle('light', themeIsLight());
+  if (sysLight && sysLight.addEventListener) sysLight.addEventListener('change', () => { if (prefs.theme === 'system') applyTheme(); });
 
   // ----------------------------------------------------------------- editor
   CodeMirror.registerHelper('lint', 'text/x-c++src', () => []);
   const editor = CodeMirror($('#editor'), {
-    mode: 'text/x-c++src', theme: 'material-darker', lineNumbers: true, matchBrackets: true, autoCloseBrackets: true,
+    mode: 'text/x-c++src', theme: document.body.classList.contains('light') ? 'default' : 'material-darker', lineNumbers: true, matchBrackets: true, autoCloseBrackets: true,
     indentUnit: 2, tabSize: 2, indentWithTabs: false, styleActiveLine: true, gutters: ['CodeMirror-lint-markers', 'CodeMirror-linenumbers'],
     lint: { getAnnotations: lintAnnotations, delay: 450 },
     extraKeys: {
@@ -5573,9 +5631,9 @@ const RobotModels = (() => {
     const w = graphC.clientWidth, h = graphC.clientHeight; if (!w) return;
     const d = window.devicePixelRatio || 1; if (graphC.width !== w * d) { graphC.width = w * d; graphC.height = h * d; }
     const c = gctx; c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, w, h);
-    const g = SIM.graph; c.strokeStyle = '#272c38'; c.lineWidth = 1;
+    const g = SIM.graph, light = document.body.classList.contains('light'); c.strokeStyle = light ? '#e3e6ec' : '#272c38'; c.lineWidth = 1;
     for (let i = 0; i <= 4; i++) { const y = 8 + i * (h - 24) / 4; c.beginPath(); c.moveTo(36, y); c.lineTo(w, y); c.stroke(); }
-    c.fillStyle = '#5d6579'; c.font = '10px ui-monospace, monospace'; c.textAlign = 'right';
+    c.fillStyle = light ? '#8a92a3' : '#5d6579'; c.font = '10px ui-monospace, monospace'; c.textAlign = 'right';
     const vmax = Math.max(20, ...g.map(p => Math.max(Math.abs(p.vl), Math.abs(p.vr)))) * 1.1;
     for (let i = 0; i <= 4; i++) c.fillText(((2 - i) / 2 * vmax).toFixed(0), 32, 12 + i * (h - 24) / 4);
     if (g.length < 2) { c.textAlign = 'center'; c.fillText('Run a program to see drive speed and heading over time', w / 2, h / 2); return; }
@@ -6194,6 +6252,8 @@ const RobotModels = (() => {
       { t: 'radio', label: '3D', checked: !!prefs.view3d, action: () => set3D(true) },
       { t: 'check', label: 'Empty practice field', sub: 'No goals or game elements, for testing drive code', checked: !!prefs.emptyField, action: () => setEmptyField(!prefs.emptyField) },
       { t: 'check', label: 'Full-screen field', kb: 'F', checked: document.body.classList.contains('fieldFocus'), action: () => setFieldFocus(!document.body.classList.contains('fieldFocus')) },
+      { t: 'h', label: 'Theme' },
+      ...[['dark', 'Dark'], ['light', 'Light'], ['system', 'Match my computer']].map(([v, l]) => ({ t: 'radio', label: l, checked: (prefs.theme || 'dark') === v, action: () => { prefs.theme = v; savePrefs(); applyTheme(); } })),
       { t: 'h', label: '3D camera' },
       ...CAMS.map(([v, l, k]) => ({ t: 'radio', label: l, kb: k, checked: (prefs.cam || 'orbit') === v, disabled: !prefs.view3d, action: () => setSel('camSel', v) })),
       { t: 'h', label: 'Show' },
