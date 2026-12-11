@@ -20,6 +20,12 @@ const ST = { in: ['Available', 'ok'], out: ['Checked out', 'out'], repair: ['Nee
 const ACT = { add: 'Added', out: 'Checked out', in: 'Checked in', repair: 'Marked needs repair', missing: 'Marked missing', retired: 'Retired', restore: 'Marked available', edit: 'Edited', import: 'Imported' };
 const VIEWS = ['assets', 'out', 'log', 'setup'];
 
+// Team picker: every team number gets A–Z, skipping I, O and U. Edit these two lines to change the list.
+const TEAM_NUMBERS = ['4610', '4611', '4612'];
+const TEAM_LETTERS = 'ABCDEFGHJKLMNPQRSTVWXYZ';
+const TEAMS = TEAM_NUMBERS.flatMap(n => [...TEAM_LETTERS].map(l => n + l));
+const normTeam = v => { v = String(v || '').trim(); return /^\d{3,5}[a-z]?$/i.test(v) ? v.toUpperCase() : v; };
+
 // Label mobile table cells with their column names (for the stacked phone layout).
 new MutationObserver(() => {
   for (const c of document.querySelectorAll('.stack td:not([data-l])')) {
@@ -140,7 +146,7 @@ function renderSetup() {
   ${smp ? `<div class="card"><h2>Sample items</h2><p>${smp} sample items are here so you can try things out. Remove them, and their log entries, once you add your real equipment.</p><div class="acts"><button class="btn danger" data-x="clrS">Remove sample items</button></div></div>` : ''}
   <div class="card"><h2>Import from AssetTiger</h2><p>In AssetTiger, go to Reports → Asset Reports, export to Excel or CSV, then upload the file here (save Excel files as CSV first). Columns like Asset Tag ID, Description, Category, Location, Serial No, Status, Team and Assigned to are matched automatically. Items with a tag that already exists get updated, not duplicated.</p>
   <label class="btn blue">Choose CSV file<input type="file" id="csvF" accept=".csv,.txt,text/csv" hidden></label>
-  <p style="margin:14px 0 6px">Or paste rows copied from a spreadsheet (include the header row):</p><textarea id="csvT" placeholder="Asset Tag ID,Description,Category,Team&#10;A0036,VEX V5 Controller,Electronics,Team 1234A"></textarea>
+  <p style="margin:14px 0 6px">Or paste rows copied from a spreadsheet (include the header row):</p><textarea id="csvT" placeholder="Asset Tag ID,Description,Category,Team&#10;A0036,VEX V5 Controller,Electronics,4610A"></textarea>
   <div class="acts" style="margin-top:10px"><button class="btn" data-x="csvGo">Preview import</button></div><div id="imp"></div></div>
   <div class="card"><h2>Export &amp; labels</h2><p>Download items or the check-out log as CSV for Excel or Google Sheets, or print QR labels for items that don't have a barcode yet. The scanner reads these labels and your existing AssetTiger barcodes.</p>
   <div class="acts"><button class="btn" data-x="expC">Items CSV</button><button class="btn" data-x="expLog">Log CSV</button><button class="btn" data-x="labels">Print QR labels</button></div></div>
@@ -162,6 +168,7 @@ function render() {
 
 /* ---------- sheet ---------- */
 function openSheet(html, isForm) {
+  hideCombo();
   $('#panel').innerHTML = '<div class="grab"></div>' + html;
   $('#sheet').hidden = false; formOpen = !!isForm; document.body.style.overflow = 'hidden';
   const f = $('#panel').querySelector('[autofocus]');
@@ -210,21 +217,63 @@ function formAsset(id, preTag) {
   const a = id ? assets.get(id) : { tag: preTag || nextTag(), status: 'in' };
   const f = (n, l, v, x = '') => `<label for="f_${n}">${l}</label><input id="f_${n}" name="${n}" value="${esc(v || '')}" ${x}>`;
   openSheet(`${head(id ? 'Edit item' : 'Add item')}<form id="fa">${f('name', 'What is it? *', a.name, 'required autofocus placeholder="e.g. VEX V5 Controller"')}
-  <div class="two"><div>${f('tag', 'Tag / barcode', a.tag)}</div><div>${f('team', 'Assigned team', a.team, 'list="dlTeam" placeholder="Optional"')}</div></div>
+  ${f('team', 'Assigned team', a.team, 'data-teams autocomplete="off" placeholder="Tap to pick a team"')}
+  <div class="two"><div>${f('tag', 'Tag / barcode', a.tag)}</div><div>${f('serial', 'Serial number', a.serial)}</div></div>
   <div class="two"><div>${f('category', 'Category', a.category, 'list="dlCat" placeholder="e.g. Electronics"')}</div><div>${f('location', 'Location', a.location, 'list="dlLoc" placeholder="e.g. Cabinet A"')}</div></div>
-  <div class="two"><div>${f('serial', 'Serial number', a.serial)}</div><div>${f('brand', 'Brand / model', a.brand)}</div></div>
+  ${f('brand', 'Brand / model', a.brand)}
   <label for="f_notes">Notes</label><textarea id="f_notes" name="notes" rows="3">${esc(a.notes || '')}</textarea>
   <div class="fa"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">${id ? 'Save changes' : 'Add item'}</button></div></form>`, true);
   $('#fa').onsubmit = async e => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.target)); for (const k in d) d[k] = String(d[k]).trim();
-    if (!d.name) return; if (!d.tag) d.tag = nextTag();
+    if (!d.name) return; if (!d.tag) d.tag = nextTag(); d.team = normTeam(d.team);
     const dup = [...assets].find(([oid, x]) => oid !== id && String(x.tag).toLowerCase() === d.tag.toLowerCase());
     if (dup) { toast(`Tag ${d.tag} is already used by ${dup[1].name}`); return; }
     if (id) { const c = withHist({ ...a, ...d }, { act: 'edit', who: staff }); if (await change(id, c, 'Saved')) showAsset(id); }
     else { const nid = newId(d.tag); const c = withHist({ ...d, status: 'in', holder: '', due: '', createdAt: Date.now() }, { act: 'add', who: staff }); if (await change(nid, c, 'Added ' + d.name)) { if (scanMode) actionSheet(nid); else showAsset(nid); } }
   };
 }
+
+/* ---------- team picker ---------- */
+let combo = null;
+function otherTeams() {
+  const s = new Set();
+  for (const a of assets.values()) { if (a.team) s.add(a.team); if (a.holder) s.add(a.holder); }
+  for (const l of loans.values()) if (l.team) s.add(l.team);
+  TEAMS.forEach(t => s.delete(t));
+  return [...s].sort();
+}
+function fillCombo() {
+  if (!combo) return;
+  const cur = combo.inp.value.trim().toUpperCase();
+  const s = cur.replace(/^TEAM\s*/, '');
+  const btn = (t, label) => `<button type="button" role="option" data-team="${esc(t)}" class="${t.toUpperCase() === cur ? 'on' : ''}">${esc(label)}</button>`;
+  let html = '';
+  for (const n of TEAM_NUMBERS) {
+    const list = TEAMS.filter(t => t.startsWith(n) && t.includes(s));
+    if (list.length) html += `<div class="cg"><span>${n}</span><div class="cgrid">${list.map(t => btn(t, t.slice(n.length))).join('')}</div></div>`;
+  }
+  const extra = otherTeams().filter(t => t.toUpperCase().includes(s));
+  if (extra.length) html += `<div class="cg"><span>Other teams used before</span><div class="cgrid wide">${extra.map(t => btn(t, t)).join('')}</div></div>`;
+  combo.box.innerHTML = html;
+  combo.box.hidden = !html;
+}
+function hideCombo() { if (combo) { combo.box.remove(); combo = null; } }
+document.addEventListener('focusin', e => {
+  const inp = e.target;
+  if (!inp.matches || !inp.matches('input[data-teams]')) return;
+  if (combo && combo.inp === inp) return;
+  hideCombo();
+  const box = document.createElement('div'); box.className = 'combo'; box.setAttribute('role', 'listbox');
+  box.addEventListener('pointerdown', ev => ev.preventDefault()); // keep the field focused while tapping
+  box.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-team]'); if (!b) return;
+    inp.value = b.dataset.team; hideCombo(); inp.blur();
+  });
+  inp.after(box); combo = { inp, box }; fillCombo();
+});
+document.addEventListener('input', e => { if (combo && e.target === combo.inp) fillCombo(); });
+document.addEventListener('focusout', e => { if (combo && e.target === combo.inp) setTimeout(() => { if (combo && document.activeElement !== combo.inp) hideCombo(); }, 150); });
 
 /* ---------- check out / check in ---------- */
 function actionSheet(id) {
@@ -246,7 +295,7 @@ function actionSheet(id) {
     return;
   }
   openSheet(`${head(esc(a.name), sub)}<span class="mode o">CHECK OUT</span>${a.team ? `<p style="margin:10px 0 0">Assigned to <b>${esc(a.team)}</b></p>` : ''}<form id="fc">
-  <label for="c_to">Team taking it *</label><input id="c_to" name="team" list="dlTeam" required value="${esc(a.team || '')}" placeholder="e.g. Team 1234A" ${a.team ? '' : 'autofocus'}>
+  <label for="c_to">Team taking it *</label><input id="c_to" name="team" data-teams autocomplete="off" required value="${esc(a.team || '')}" placeholder="Tap to pick, e.g. 4610A" ${a.team ? '' : 'autofocus'}>
   <label for="c_by">Checked out by *</label><input id="c_by" name="by" list="dlStaff" required value="${esc(staff)}" placeholder="Your name">
   <label>Due back</label><div class="seg">${[['Today', today()], ['1 week', plusDays(7)], ['2 weeks', plusDays(14)], ['None', '']].map(([l, v], i) => `<label><input type="radio" name="dq" value="${v}"${i === 3 ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>
   <label for="c_due">Or pick a date</label><input id="c_due" name="due" type="date">
@@ -259,7 +308,7 @@ function actionSheet(id) {
 function lock() { const b = $('#panel button.pri'); if (b) { b.disabled = true; b.textContent = 'Saving…'; } }
 
 async function doCheckout(id, d) {
-  const a = assets.get(id); const team = String(d.team || '').trim(), by = String(d.by || '').trim();
+  const a = assets.get(id); const team = normTeam(d.team), by = String(d.by || '').trim();
   if (!team || !by) return; setStaff(by); lock();
   const now = Date.now(), lid = Store.newId();
   const loan = { assetId: id, tag: a.tag, item: a.name, team, outAt: now, outBy: by, due: d.due || '', noteOut: String(d.note || '').trim(), inAt: 0, inBy: '', cond: '', noteIn: '' };
@@ -474,17 +523,17 @@ function loadSamples() {
   const now = Date.now(), H = 3600e3, D = 24 * H;
   const mk = (tag, name, category, location, team, extra = {}) => ({ collection: 'assets', id: tag, doc: { tag, name, category, location, team, serial: '', brand: 'VEX', notes: '', status: 'in', holder: '', due: '', sample: true, createdAt: now - 30 * D, updatedAt: now - 30 * D, history: [{ t: now - 30 * D, act: 'add' }], ...extra } });
   const items = [
-    mk('A0036', 'VEX V5 Controller', 'Electronics', 'Cabinet A', 'Team 1234A', { serial: '22163AG' }),
-    mk('RR-0001', 'VEX V5 Robot Brain', 'Electronics', 'Cabinet A', 'Team 1234A'),
-    mk('RR-0002', 'VEX V5 Battery', 'Electronics', 'Charging shelf', 'Team 1234A', { status: 'out', holder: 'Team 1234A', due: plusDays(-3), outAt: now - 6 * D, outBy: 'Mr. Polanco', loanId: 'sample-l2' }),
-    mk('RR-0003', 'VEX V5 Controller', 'Electronics', 'Cabinet A', 'Team 5678B', { status: 'out', holder: 'Team 5678B', due: plusDays(7), outAt: now - 2 * H, outBy: 'Ms. Rivera', loanId: 'sample-l3' }),
+    mk('A0036', 'VEX V5 Controller', 'Electronics', 'Cabinet A', '4610A', { serial: '22163AG' }),
+    mk('RR-0001', 'VEX V5 Robot Brain', 'Electronics', 'Cabinet A', '4610A'),
+    mk('RR-0002', 'VEX V5 Battery', 'Electronics', 'Charging shelf', '4610A', { status: 'out', holder: '4610A', due: plusDays(-3), outAt: now - 6 * D, outBy: 'Mr. Polanco', loanId: 'sample-l2' }),
+    mk('RR-0003', 'VEX V5 Controller', 'Electronics', 'Cabinet A', '4611B', { status: 'out', holder: '4611B', due: plusDays(7), outAt: now - 2 * H, outBy: 'Ms. Rivera', loanId: 'sample-l3' }),
     mk('RR-0004', 'VEX IQ Competition Kit', 'Kits', 'Shelf 2', '', { status: 'repair', notes: 'Missing 2 small wheels' }),
     mk('RR-0005', 'VEX V5 Smart Motor (11W)', 'Motors', 'Bin 4', ''),
   ];
   const L = (id, assetId, item, team, outAt, outBy, due, inAt = 0, inBy = '') => ({ collection: 'loans', id, doc: { assetId, tag: assetId, item, team, outAt, outBy, due, noteOut: '', inAt, inBy, cond: inAt ? 'in' : '', noteIn: '', sample: true } });
-  items.push(L('sample-l2', 'RR-0002', 'VEX V5 Battery', 'Team 1234A', now - 6 * D, 'Mr. Polanco', plusDays(-3)));
-  items.push(L('sample-l3', 'RR-0003', 'VEX V5 Controller', 'Team 5678B', now - 2 * H, 'Ms. Rivera', plusDays(7)));
-  items.push(L('sample-l1', 'A0036', 'VEX V5 Controller', 'Team 1234A', now - 9 * D, 'Ms. Rivera', '', now - 8 * D, 'Mr. Polanco'));
+  items.push(L('sample-l2', 'RR-0002', 'VEX V5 Battery', '4610A', now - 6 * D, 'Mr. Polanco', plusDays(-3)));
+  items.push(L('sample-l3', 'RR-0003', 'VEX V5 Controller', '4611B', now - 2 * H, 'Ms. Rivera', plusDays(7)));
+  items.push(L('sample-l1', 'A0036', 'VEX V5 Controller', '4610A', now - 9 * D, 'Ms. Rivera', '', now - 8 * D, 'Mr. Polanco'));
   Store.putMany(items).then(() => toast('Sample items loaded')).catch(() => toast("Couldn't load samples"));
 }
 

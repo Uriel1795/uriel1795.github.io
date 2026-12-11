@@ -163,3 +163,12 @@ textarea{min-height:110px;resize:vertical}
   .lbl b{display:block;font-size:14px}.lbl span{display:block;font-size:11px;line-height:1.2;max-height:2.4em;overflow:hidden}.lbl i{font-size:9px;color:#0a3d91}
   @page{margin:.5in}
 }
+
+/* team picker */
+.combo{margin-top:6px;border:1.5px solid var(--line);border-radius:12px;background:var(--card);padding:10px;max-height:290px;overflow:auto;overscroll-behavior:contain}
+.cg+.cg{margin-top:10px}
+.cg>span{display:block;font-size:13px;font-weight:750;color:var(--mute);margin:0 0 5px 2px}
+.cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px}
+.cgrid.wide{grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
+.cgrid button{min-height:44px;border-radius:9px;background:var(--soft);border:1.5px solid var(--line);font-weight:700;font-size:16px}
+.cgrid button.on{background:var(--green);color:#04210f;border-color:transparent}
