@@ -91,14 +91,14 @@ const Scanner = (() => {
     timer = setTimeout(tick, native ? 90 : 140);
   }
 
-  async function start(videoEl, cb) {
+  async function start(videoEl, cb) { // cb may be null: camera only, no reading
     if (!window.isSecureContext) throw Object.assign(new Error('The camera only works over https:// (GitHub Pages) or on localhost.'), { name: 'InsecureError' });
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error("This browser can't open the camera."), { name: 'NoCameraError' });
     video = videoEl; onCode = cb;
     if (!stream) {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } },
       });
       track = stream.getVideoTracks()[0];
       try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) { /* not supported */ }
@@ -109,8 +109,15 @@ const Scanner = (() => {
     native = native || await makeNative();
     if (!native) await loadZX();
     else loadZX().catch(() => {}); // backup reader for codes the native one misses
-    resume();
+    if (cb) resume(); else pause();
   }
+  /** The current camera frame at full resolution, as a canvas. */
+  function capture() {
+    if (!video || !video.videoWidth) return null;
+    const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight;
+    c.getContext('2d').drawImage(video, 0, 0); return c;
+  }
+  function setCallback(cb) { onCode = cb; }
   function pause() { running = false; clearTimeout(timer); }
   function resume() { if (!stream) return; last = ''; hits = 0; running = true; clearTimeout(timer); tick(); }
   function stop() {
@@ -147,5 +154,5 @@ const Scanner = (() => {
     } finally { URL.revokeObjectURL(url); }
   }
 
-  return { start, pause, resume, stop, hasTorch, setTorch, decodeImage, preload: () => loadZX().catch(() => {}), get active() { return !!stream; } };
+  return { start, pause, resume, stop, capture, setCallback, hasTorch, setTorch, decodeImage, preload: () => loadZX().catch(() => {}), get active() { return !!stream; } };
 })();

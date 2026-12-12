@@ -176,6 +176,7 @@ function openSheet(html, isForm) {
   if (f && matchMedia('(min-width:760px)').matches) f.focus();
 }
 function closeSheet() {
+  if (camState) closeCamera();
   $('#sheet').hidden = true; openId = null; formOpen = false;
   if (!scanMode) document.body.style.overflow = '';
   if (location.hash && !VIEWS.includes(location.hash.slice(1))) history.replaceState(null, '', location.pathname);
@@ -551,10 +552,11 @@ function startIdentify(preset) {
   <h3 style="font-size:19px;margin:14px 0 4px">Take a photo of the device</h3>
   <p style="margin:0 0 14px;color:var(--mute)">Show the whole item, like the front of the controller. The app uses it to work out what the item is.</p>
   ${preset.tag ? `<p>Tag <b>${esc(preset.tag)}</b> will be used.</p>` : ''}
-  <div class="big"><label class="btn pri">${CAMERA_SVG}Take device photo<input type="file" data-role="device" accept="image/*" capture="environment" hidden></label><label class="btn">Choose photo<input type="file" data-role="device" accept="image/*" hidden></label></div>
+  <div class="big"><button type="button" class="btn pri" data-cam="device" data-chain="1">${CAMERA_SVG}Open camera</button><label class="btn">Choose photo<input type="file" data-role="device" accept="image/*" hidden></label></div>
   <p style="text-align:center;margin:10px 0 0"><button class="btn" id="idManual" style="min-height:40px;font-size:14px">Skip photos and type it in</button></p>`, true);
   bindIdInputs();
   $('#idManual').onclick = () => formAsset(null, preset.tag);
+  openCamera('device', true);
 }
 function bindIdInputs() {
   for (const el of document.querySelectorAll('#panel input[type=file][data-role]')) {
@@ -641,10 +643,10 @@ function idUpdate() {
   const pic = p => p ? (p.thumb ? `<img src="${safeImg(p.thumb)}" alt="">` : '<span class="ph-wait"></span>') : '';
   const barDone = bar && bar.done, barFound = bar && bar.barcode;
   $('#idSteps').innerHTML = `<div class="stepper"><span class="${dev ? 'ok' : 'on'}">1 Device</span><span class="${barFound ? 'ok' : dev ? 'on' : ''}">2 Barcode</span><span class="${barFound ? 'on' : ''}">3 Details</span></div>
-  <div class="stepcard okc">${pic(dev)}<div><b>Device photo</b><span>${dev && !dev.done ? 'Recognizing…' : 'Used to recognize the item'}</span></div><label class="btn small">Retake<input type="file" data-role="device" accept="image/*" capture="environment" hidden></label></div>
-  ${bar ? `<div class="stepcard ${barFound ? 'okc' : barDone ? 'bad' : ''}">${pic(bar)}<div><b>Barcode photo</b><span>${!barDone ? 'Reading barcode and serial…' : barFound ? 'Read ' + esc(bar.barcode.text) : "No barcode found. Get closer, fill the photo with the barcode, and retake."}</span></div><label class="btn small${barDone && !barFound ? ' pri' : ''}">Retake<input type="file" data-role="barcode" accept="image/*" capture="environment" hidden></label></div>`
+  <div class="stepcard okc">${pic(dev)}<div><b>Device photo</b><span>${dev && !dev.done ? 'Recognizing…' : 'Used to recognize the item'}</span></div><button type="button" class="btn small" data-cam="device">Retake</button></div>
+  ${bar ? `<div class="stepcard ${barFound ? 'okc' : barDone ? 'bad' : ''}">${pic(bar)}<div><b>Barcode photo</b><span>${!barDone ? 'Reading barcode and serial…' : barFound ? 'Read ' + esc(bar.barcode.text) : "No barcode found. Get closer, fill the photo with the barcode, and retake."}</span></div><button type="button" class="btn small${barDone && !barFound ? ' pri' : ''}" data-cam="barcode">Retake</button></div>`
     : `<div class="stepcard next"><div><b>Now take a photo of the barcode</b><span>Close up, with the serial number underneath in the shot.</span></div></div>
-       <div class="big" style="margin-top:8px"><label class="btn pri">${CAMERA_SVG}Take barcode photo<input type="file" data-role="barcode" accept="image/*" capture="environment" hidden></label><label class="btn">Choose photo<input type="file" data-role="barcode" accept="image/*" hidden></label></div>
+       <div class="big" style="margin-top:8px"><button type="button" class="btn pri" data-cam="barcode">${CAMERA_SVG}Take barcode photo</button><label class="btn">Choose photo<input type="file" data-role="barcode" accept="image/*" hidden></label></div>
        <p style="text-align:center;margin:6px 0 0"><button type="button" class="btn small" id="idNoBar">No barcode on this item</button></p>`}`;
   bindIdInputs();
   const nb = $('#idNoBar'); if (nb) nb.onclick = () => { idf.noBarcode = true; nb.closest('p').hidden = true; $('#idStep').textContent = 'A tag will be created for it. You can print a QR label later.'; };
@@ -718,6 +720,67 @@ async function saveIdentify() {
   toast(exId ? 'Updated ' + doc.name : 'Added ' + doc.name, prev ? () => save(id, prev) : () => del('assets', id));
   if (scanMode) actionSheet(id); else showAsset(id);
 }
+
+/* ---------- in-app photo camera ---------- */
+let camState = null; // { role, chain, busy }
+const CAM_TEXT = {
+  device: ['Device photo', 'Fit the whole item in the frame, then tap the button.'],
+  barcode: ['Barcode photo', 'Fill the box with the barcode, serial underneath. It snaps by itself when it reads the code.'],
+};
+function setCamRole(role) {
+  camState.role = role;
+  const el = $('#camera'); el.classList.toggle('device', role === 'device');
+  $('#cTitle').textContent = CAM_TEXT[role][0]; $('#cMsg').textContent = CAM_TEXT[role][1];
+  $('#cSkip').hidden = role !== 'barcode';
+  $('#cShoot').disabled = false;
+  if (role === 'barcode') { Scanner.setCallback(() => shootCamera(true)); Scanner.resume(); } else Scanner.pause();
+}
+async function openCamera(role, chain) {
+  if (!idf) return;
+  camState = { role, chain: !!chain, busy: false };
+  document.body.style.overflow = 'hidden';
+  $('#camera').hidden = false; $('#cErr').hidden = true; $('#cShoot').hidden = false;
+  setCamRole(role); $('#cMsg').textContent = 'Starting camera…';
+  try {
+    if (scanMode) Scanner.pause();
+    await Scanner.start($('#cvideo'), null);
+    $('#cTorch').hidden = !Scanner.hasTorch();
+    setCamRole(camState.role);
+  } catch (e) {
+    let msg = e.message || 'The camera could not start.';
+    if (e.name === 'NotAllowedError') msg = 'Camera access was blocked. Allow the camera for this site in your browser settings.';
+    $('#cErr').innerHTML = `<b>Camera unavailable</b><p>${esc(msg)}</p><p>Use Library to pick a photo instead, or use your phone's camera:</p><label class="btn pri">${CAMERA_SVG}Phone camera<input type="file" id="cNative" accept="image/*" capture="environment" hidden></label>`;
+    $('#cErr').hidden = false; $('#cShoot').hidden = true; $('#cMsg').textContent = '';
+    $('#cNative').onchange = e2 => { const f = e2.target.files[0]; e2.target.value = ''; if (f) camGot(f); };
+  }
+}
+function closeCamera() {
+  if (!camState) return;
+  camState = null; $('#camera').hidden = true; $('#cTorch').classList.remove('on');
+  if (scanMode) { Scanner.start($('#video'), onScanned).then(() => Scanner.pause()).catch(() => {}); }
+  else Scanner.stop();
+}
+function camGot(blob) {
+  if (!camState) return;
+  const role = camState.role;
+  addIdPhoto(blob, role);
+  if (role === 'device' && camState.chain) setCamRole('barcode');
+  else closeCamera();
+}
+async function shootCamera(auto) {
+  if (!camState || camState.busy) return;
+  const c = Scanner.capture(); if (!c) return;
+  camState.busy = true; Scanner.pause(); $('#cShoot').disabled = true;
+  const fl = $('#cflash'); fl.classList.add('on'); setTimeout(() => fl.classList.remove('on'), 60);
+  beep(auto ? 1100 : 900);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+  camState.busy = false; camGot(blob);
+}
+$('#cShoot').onclick = () => shootCamera(false);
+$('#cClose').onclick = closeCamera;
+$('#cSkip').onclick = () => { if (idf) { idf.noBarcode = true; } closeCamera(); if ($('#idStep')) $('#idStep').textContent = 'No barcode photo. A tag will be created for it; you can print a QR label later.'; };
+$('#cTorch').onclick = async () => { const on = !$('#cTorch').classList.contains('on'); if (await Scanner.setTorch(on)) $('#cTorch').classList.toggle('on', on); };
+$('#cLib').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) camGot(f); };
 
 /* ---------- teach item types ---------- */
 function renderTeach() {
@@ -835,16 +898,17 @@ $('#view').addEventListener('change', e => {
   e.target.value = '';
 });
 $('#sheet').addEventListener('click', e => {
+  const cm = e.target.closest('[data-cam]'); if (cm) return openCamera(cm.dataset.cam, cm.dataset.chain === '1');
   if (e.target.id === 'sheet' || e.target.closest('[data-close]')) return closeSheet();
   const x = e.target.closest('[data-x]'); if (x) return doX(x.dataset.x);
   const b = e.target.closest('[data-a]'); if (b) return act(b.dataset.a, openId);
   const r = e.target.closest('a[data-id]'); if (r) showAsset(r.dataset.id);
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { if (!$('#sheet').hidden) closeSheet(); else if (scanMode) closeScanner(); }
+  if (e.key === 'Escape') { if (camState) closeCamera(); else if (!$('#sheet').hidden) closeSheet(); else if (scanMode) closeScanner(); }
   if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $('#q').focus(); }
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden && scanMode) closeScanner(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (camState) closeCamera(); if (scanMode) closeScanner(); } });
 
 function route() {
   const h = decodeURIComponent(location.hash.slice(1));

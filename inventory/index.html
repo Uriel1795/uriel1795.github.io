@@ -62,6 +62,18 @@
 </div>
 <input type="file" id="cam" accept="image/*" capture="environment" hidden>
 
+<!-- in-app photo camera (add item) -->
+<div class="scanner camera" id="camera" hidden>
+ <video id="cvideo" playsinline muted></video>
+ <div class="shade"><div class="box" id="cbox"><div class="laser" id="claser"></div></div></div>
+ <div class="flash" id="cflash"></div>
+ <div class="stop"><button id="cClose" aria-label="Close camera">×</button><b id="cTitle">Device photo</b><button id="cTorch" aria-label="Flashlight" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 2h8l-2 7h3l-7 13 1-9H8z"/></svg></button></div>
+ <div class="err" id="cErr" hidden></div>
+ <div class="sbot"><p class="msg" id="cMsg"></p>
+  <div class="crow"><label class="btn ghost" id="cLibL">Library<input type="file" id="cLib" accept="image/*" hidden></label><button class="shutter" id="cShoot" aria-label="Take photo"></button><button class="btn ghost" id="cSkip">Skip</button></div>
+ </div>
+</div>
+
 <div class="sheet" id="sheet" hidden><div class="panel" id="panel" role="dialog" aria-modal="true"></div></div>
 <div class="toast" id="toast" hidden role="status"><span id="tmsg"></span><button id="tundo" hidden>Undo</button></div>
 <datalist id="dlCat"></datalist><datalist id="dlLoc"></datalist><datalist id="dlTeam"></datalist><datalist id="dlStaff"></datalist>
