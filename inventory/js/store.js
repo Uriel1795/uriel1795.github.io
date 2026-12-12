@@ -12,10 +12,13 @@
  *                          history: [...], createdAt, updatedAt } }
  *   loans:  { [loanId]:  { assetId, tag, item, team, outAt, outBy, due, noteOut,
  *                          inAt, inBy, cond, noteIn } }
+ *   types:  { [typeId]:  { name, category, examples: [{ e: features, t: thumbnail, at }] } }
+ *           (item types the photo recognizer has been taught)
  */
 const Store = (() => {
   const KEY = 'rr-inventory-v1';
-  let data = { assets: {}, loans: {} };
+  const EMPTY = () => ({ assets: {}, loans: {}, types: {} });
+  let data = EMPTY();
   const subs = new Set();
 
   function load() {
@@ -23,7 +26,7 @@ const Store = (() => {
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const d = JSON.parse(raw);
-        data = { assets: d.assets || {}, loans: d.loans || {} };
+        data = { assets: d.assets || {}, loans: d.loans || {}, types: d.types || {} };
       }
     } catch (e) { console.warn('Could not read saved data', e); }
   }
@@ -75,16 +78,20 @@ const Store = (() => {
     async importAll(json, mode = 'merge') {
       const d = JSON.parse(json);
       if (!d || typeof d.assets !== 'object') throw new Error('Not an RR Inventory backup file');
-      const next = mode === 'replace' ? { assets: {}, loans: {} } : JSON.parse(JSON.stringify(data));
+      const next = mode === 'replace' ? EMPTY() : JSON.parse(JSON.stringify(data));
       Object.assign(next.assets, d.assets || {});
       Object.assign(next.loans, d.loans || {});
+      Object.assign(next.types, d.types || {});
       const backup = data;
       data = next;
       if (!persist()) { data = backup; throw new Error('Storage is full'); }
       emit();
-      return { assets: Object.keys(d.assets || {}).length, loans: Object.keys(d.loans || {}).length };
+      return { assets: Object.keys(d.assets || {}).length, loans: Object.keys(d.loans || {}).length, types: Object.keys(d.types || {}).length };
     },
 
-    async clearAll() { data = { assets: {}, loans: {} }; persist(); emit(); },
+    async clearAll() { data = EMPTY(); persist(); emit(); },
+
+    /** Rough size of the saved data in bytes (browsers allow about 5 MB). */
+    bytesUsed() { try { return (localStorage.getItem(KEY) || '').length * 2; } catch (e) { return 0; } },
   };
 })();

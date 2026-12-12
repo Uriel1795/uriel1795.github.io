@@ -18,7 +18,7 @@ const ls = { get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { 
 
 const ST = { in: ['Available', 'ok'], out: ['Checked out', 'out'], repair: ['Needs repair', 'warn'], missing: ['Missing', 'bad'], retired: ['Retired', 'mute'] };
 const ACT = { add: 'Added', out: 'Checked out', in: 'Checked in', repair: 'Marked needs repair', missing: 'Marked missing', retired: 'Retired', restore: 'Marked available', edit: 'Edited', import: 'Imported' };
-const VIEWS = ['assets', 'out', 'log', 'setup'];
+const VIEWS = ['assets', 'out', 'log', 'setup', 'teach'];
 
 // Team picker: every team number gets A–Z, skipping I, O and U. Edit these two lines to change the list.
 const TEAM_NUMBERS = ['4610', '4611', '4612'];
@@ -35,7 +35,7 @@ new MutationObserver(() => {
 }).observe(document, { childList: true, subtree: true });
 
 /* ---------- state ---------- */
-let assets = new Map(), loans = new Map();
+let assets = new Map(), loans = new Map(), types = new Map();
 let view = 'assets', filter = 'all', cat = '', loc = '', q = '', logF = 'all';
 let openId = null, formOpen = false, scanMode = false;
 let staff = ls.get('rr_staff');
@@ -150,20 +150,21 @@ function renderSetup() {
   <div class="acts" style="margin-top:10px"><button class="btn" data-x="csvGo">Preview import</button></div><div id="imp"></div></div>
   <div class="card"><h2>Export &amp; labels</h2><p>Download items or the check-out log as CSV for Excel or Google Sheets, or print QR labels for items that don't have a barcode yet. The scanner reads these labels and your existing AssetTiger barcodes.</p>
   <div class="acts"><button class="btn" data-x="expC">Items CSV</button><button class="btn" data-x="expLog">Log CSV</button><button class="btn" data-x="labels">Print QR labels</button></div></div>
+  <div class="card"><h2>Photo recognition</h2><p>Teach the app what each kind of equipment looks like, so a photo can tell a V5 Controller from a V5 Brain. ${types.size ? `${types.size} item type${types.size > 1 ? 's' : ''} taught so far.` : 'Nothing taught yet.'}</p><div class="acts"><button class="btn blue" data-go="teach">Teach item types</button></div></div>
   <div class="card"><h2>Install on your phone</h2><p>Open this site in Safari (iPhone) or Chrome (Android), then choose Share → Add to Home Screen, or ⋮ → Install app. It opens full screen like an app.</p></div>
   <div class="card"><h2>Start over</h2><p>Erase every item and the whole log on this device. Download a backup first.</p><div class="acts"><button class="btn danger" data-x="wipe">Erase all data on this device</button></div></div>`;
 }
 
 function render() {
   counts(); fillLists();
-  document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === view));
+  document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === (view === 'teach' ? 'setup' : view)));
   document.querySelectorAll('.stat').forEach(b => b.classList.toggle('on', view === 'assets' && b.dataset.f === filter && filter !== 'all'));
-  $('#vt').textContent = { assets: filter === 'all' ? 'Items' : { in: 'Available', out: 'Checked out', overdue: 'Overdue', repair: 'Repair & missing' }[filter], out: 'Checked out', log: 'Check-out log', setup: 'Settings, backup & import' }[view];
+  $('#vt').textContent = { assets: filter === 'all' ? 'Items' : { in: 'Available', out: 'Checked out', overdue: 'Overdue', repair: 'Repair & missing' }[filter], out: 'Checked out', log: 'Check-out log', setup: 'Settings, backup & import', teach: 'Teach item types' }[view];
   const showF = view === 'assets' || view === 'out';
   $('#cat').hidden = !showF; $('#loc').hidden = !showF; $('#addB').hidden = view !== 'assets';
   const el = document.activeElement;
-  if (el && $('#view').contains(el) && el.matches('input,textarea')) return; // don't wipe a field being typed in
-  $('#view').innerHTML = view === 'log' ? renderLog() : view === 'setup' ? renderSetup() : renderAssets();
+  if (el && $('#view').contains(el) && el.matches('input:not([type=file]),textarea')) return; // don't wipe a field being typed in
+  $('#view').innerHTML = view === 'log' ? renderLog() : view === 'setup' ? renderSetup() : view === 'teach' ? renderTeach() : renderAssets();
 }
 
 /* ---------- sheet ---------- */
@@ -401,7 +402,7 @@ function handleCode(raw) {
   const id = findCode(raw); if (id) return actionSheet(id);
   let t = String(raw).trim(); if (t.includes('#')) t = t.split('#').pop();
   openSheet(`${head('Not in the inventory')}<p>Scanned <b>${esc(t)}</b>, but no item has that tag yet.</p><div class="fa"><button class="btn" data-close>Scan again</button><button class="btn pri" id="addScanned">Add as new item</button></div>`, true);
-  $('#addScanned').onclick = () => formAsset(null, t);
+  $('#addScanned').onclick = () => startIdentify({ tag: t });
 }
 function typeTagSheet() {
   if (scanMode) Scanner.pause();
@@ -537,9 +538,216 @@ function loadSamples() {
   Store.putMany(items).then(() => toast('Sample items loaded')).catch(() => toast("Couldn't load samples"));
 }
 
+/* ---------- add by photo (identify) ---------- */
+const CAMERA_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>';
+let idf = null;
+const typeList = () => [...types.entries()].map(([id, t]) => ({ id, ...t, examples: t.examples || [] })).sort((a, b) => a.name.localeCompare(b.name));
+const safeImg = u => (typeof u === 'string' && u.startsWith('data:image/')) ? esc(u) : '';
+
+function startIdentify(preset) {
+  idf = { preset, photos: [], typeId: '', dirty: new Set(), src: {}, autoType: '' };
+  openSheet(`${head('Add item')}
+  <p style="margin:6px 0 14px;color:var(--mute)">Take a photo and the app fills in what it can: what the item is, its barcode, and the serial number printed under the barcode. Then you pick the team. A photo of the back, close up, works best.</p>
+  ${preset.tag ? `<p>Tag <b>${esc(preset.tag)}</b> will be used.</p>` : ''}
+  <div class="big"><label class="btn pri">${CAMERA_SVG}Take photo<input type="file" id="idCam" accept="image/*" capture="environment" hidden></label><label class="btn">Choose photos<input type="file" id="idLib" accept="image/*" multiple hidden></label></div>
+  <p style="text-align:center;margin:10px 0 0"><button class="btn" id="idManual" style="min-height:40px;font-size:14px">Skip photos and type it in</button></p>`, true);
+  bindIdInputs();
+  $('#idManual').onclick = () => formAsset(null, preset.tag);
+}
+function bindIdInputs() {
+  for (const el of document.querySelectorAll('#panel input[type=file][data-idph], #idCam, #idLib')) {
+    el.onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addIdPhotos(fs); };
+  }
+}
+
+function renderIdentify() {
+  const f = (n, l, x = '') => `<label for="id_${n}">${l} <span class="hint" id="h_${n}"></span></label><input id="id_${n}" name="${n}" ${x}>`;
+  openSheet(`${head('Add item')}
+  <div class="idphotos" id="idPhotos"></div>
+  <p class="idstep" id="idStep"></p>
+  <div id="idGuess"></div><div id="idExisting"></div>
+  <form id="idForm" autocomplete="off">
+   <label for="idType">Item type <span class="hint" id="h_type"></span></label>
+   <select id="idType"></select>
+   <input id="idNewType" placeholder="Name of the new item type, e.g. VEX V5 Controller" hidden style="margin-top:8px">
+   ${f('team', 'Assigned team', 'data-teams placeholder="Tap to pick a team"')}
+   ${f('name', 'What is it? *', 'required placeholder="e.g. VEX V5 Controller"')}
+   <div class="two"><div>${f('tag', 'Tag / barcode', 'placeholder="From the barcode"')}</div><div>${f('serial', 'Serial number', 'placeholder="Under the barcode" autocapitalize="characters"')}</div></div>
+   <div id="idCrop"></div>
+   <div class="two"><div>${f('category', 'Category', 'list="dlCat" placeholder="e.g. Electronics"')}</div><div>${f('location', 'Location', 'list="dlLoc" placeholder="e.g. Cabinet A"')}</div></div>
+   ${f('brand', 'Brand / model')}
+   <label for="id_notes">Notes</label><textarea id="id_notes" name="notes" rows="2"></textarea>
+   <label class="chk"><input type="checkbox" id="idTeach" checked><span id="idTeachLbl">Use these photos to teach the item type</span></label>
+   <div class="fa"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri" id="idSave">Add item</button></div>
+  </form>`, true);
+  fillTypeSelect();
+  $('#idForm').addEventListener('input', e => { if (e.target.name) idf.dirty.add(e.target.name); if (e.target.name === 'tag') idCheckExisting(); });
+  $('#idType').onchange = () => { idf.dirty.add('type'); applyType($('#idType').value); };
+  $('#idForm').onsubmit = e => { e.preventDefault(); saveIdentify(); };
+  if (idf.preset.tag) setIdField('tag', idf.preset.tag, 'scanned');
+  idUpdate();
+}
+function fillTypeSelect() {
+  const sel = $('#idType'); if (!sel) return;
+  const cur = sel.value || idf.typeId;
+  sel.innerHTML = `<option value="">${types.size ? 'Choose…' : 'No types taught yet: choose New'}</option>` + typeList().map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('') + '<option value="__new">+ New item type…</option>';
+  sel.value = cur;
+}
+function applyType(id) {
+  idf.typeId = id;
+  $('#idNewType').hidden = id !== '__new';
+  if (id === '__new') { $('#idNewType').focus(); }
+  const t = types.get(id);
+  if (t) { setIdField('name', t.name, '', true); setIdField('category', t.category || '', '', true); }
+  idTeachLabel();
+}
+function idTeachLabel() {
+  const t = types.get(idf.typeId); const n = idf.photos.filter(p => p.embedding).length;
+  const lbl = $('#idTeachLbl'); if (!lbl) return;
+  lbl.textContent = idf.typeId === '__new' ? `Teach the new type with ${n === 1 ? 'this photo' : 'these ' + n + ' photos'}` : t ? `Use ${n === 1 ? 'this photo' : 'these photos'} to teach “${t.name}” (${(t.examples || []).length} so far)` : 'Use these photos to teach the item type';
+  $('#idTeach').closest('.chk').hidden = !n;
+}
+function setIdField(name, value, src, soft) {
+  const el = $('#id_' + name); if (!el || idf.dirty.has(name)) return;
+  if (soft && el.value && el.value !== value && idf.src[name] !== 'type') return;
+  el.value = value; idf.src[name] = soft ? 'type' : src;
+  const h = $('#h_' + name); if (h) h.textContent = src ? ({ scanned: 'scanned', barcode: 'barcode', photo: 'check it' }[src] || '') : '';
+  if (name === 'tag') idCheckExisting();
+}
+function idCheckExisting() {
+  const box = $('#idExisting'); if (!box) return;
+  const tag = $('#id_tag').value.trim(); const id = tag ? findCode(tag) : null; idf.existing = id;
+  if (!id) { box.innerHTML = ''; $('#idSave').textContent = 'Add item'; return; }
+  const a = assets.get(id);
+  box.innerHTML = `<div class="loanbox"><span>Already in the inventory</span><b class="team" style="font-size:18px">${esc(a.tag)} · ${esc(a.name)}</b><span>Saving updates this item with what you see below.</span></div>`;
+  $('#idSave').textContent = 'Update item';
+  for (const k of ['name', 'category', 'location', 'team', 'serial', 'brand', 'notes']) {
+    const el = $('#id_' + k); if (el && !el.value && a[k]) { el.value = a[k]; idf.src[k] = 'existing'; }
+  }
+}
+function idGuess() {
+  const ems = idf.photos.filter(p => p.embedding).map(p => p.embedding);
+  if (!ems.length || !types.size) return [];
+  const tl = typeList(), sum = new Map(), sim = new Map();
+  for (const e of ems) for (const r of Vision.classify(e, tl)) { sum.set(r.typeId, (sum.get(r.typeId) || 0) + r.score / ems.length); sim.set(r.typeId, Math.max(sim.get(r.typeId) || 0, r.sim)); }
+  return [...sum].map(([id, sc]) => ({ id, name: types.get(id).name, score: sc, sim: sim.get(id) })).sort((a, b) => b.score - a.score);
+}
+function idUpdate() {
+  if (!idf || !$('#idForm')) return;
+  // photos
+  $('#idPhotos').innerHTML = idf.photos.map(p => p.thumb ? `<img src="${safeImg(p.thumb)}" alt="">` : '<span class="ph-wait"></span>').join('') +
+    `<label class="addph" title="Add a photo">${CAMERA_SVG}<span>Add photo</span><input type="file" data-idph accept="image/*" capture="environment" hidden></label>`;
+  bindIdInputs();
+  // barcode
+  const withBc = idf.photos.find(p => p.barcode);
+  if (withBc) setIdField('tag', withBc.barcode.text, 'barcode');
+  // serial: the reading with the most agreement across photos
+  const ser = idf.photos.map(p => p.serial).filter(s => s && s.text).sort((a, b) => b.votes - a.votes)[0];
+  if (ser) setIdField('serial', ser.text, 'photo');
+  const crop = idf.photos.map(p => p.serial).find(s => s && s.crop);
+  $('#idCrop').innerHTML = crop ? `<div class="crop"><img src="${safeImg(crop.crop)}" alt="Area under the barcode"><span>Area the serial was read from. Compare it with the box above.</span></div>` : '';
+  // item type
+  const g = idGuess(); const box = $('#idGuess');
+  const busy = idf.photos.some(p => !p.done);
+  if (g.length) {
+    const top = g[0]; const sure = top.sim >= 0.7 ? 'Very likely' : top.sim >= 0.55 ? 'Probably' : 'Not sure, maybe';
+    box.innerHTML = `<div class="guess${top.sim < 0.55 ? ' low' : ''}"><span>${sure}</span><b>${esc(top.name)}</b>${g[1] ? `<small>Next closest: ${esc(g[1].name)}</small>` : ''}</div>`;
+    if (!idf.dirty.has('type') && top.sim >= 0.55 && idf.autoType !== top.id) { idf.autoType = top.id; $('#idType').value = top.id; applyType(top.id); $('#h_type').textContent = 'recognized'; }
+  } else if (idf.photos.some(p => p.embedding) && !types.size) {
+    box.innerHTML = `<div class="guess low"><span>The app hasn't been taught any item types yet.</span><b>Choose “+ New item type” below</b><small>These photos will teach it, so next time it recognizes this kind of item.</small></div>`;
+  } else if (idf.photos.some(p => p.typeError)) {
+    box.innerHTML = `<div class="guess low"><span>Recognition isn't available right now</span><small>${esc(idf.photos.find(p => p.typeError).typeError)}</small></div>`;
+  } else box.innerHTML = '';
+  if (!busy) $('#idStep').textContent = idf.photos.some(p => !p.barcode) && !withBc ? 'No barcode found yet. Add a photo of the back, close up.' : '';
+  idTeachLabel();
+}
+async function addIdPhotos(files) {
+  const mine = idf; if (!mine) return;
+  if (!$('#idForm')) renderIdentify();
+  for (const file of files) {
+    const ph = { thumb: '', barcode: null, serial: null, team: '', embedding: '', done: false }; mine.photos.push(ph); idUpdate();
+    try {
+      await Vision.readPhoto(file, {
+        onStep: t => { if (idf === mine && $('#idStep')) $('#idStep').textContent = t; },
+        onPart: (k, v) => { ph[k] = v; if (idf === mine) idUpdate(); },
+      });
+    } catch (e) { toast(e.message || "Couldn't read that photo"); }
+    ph.done = true; if (idf === mine) idUpdate();
+  }
+}
+async function saveIdentify() {
+  const form = $('#idForm'); const d = Object.fromEntries(new FormData(form)); for (const k in d) d[k] = String(d[k]).trim();
+  if (!d.name) { $('#id_name').focus(); return; }
+  d.team = normTeam(d.team); d.serial = d.serial.toUpperCase();
+  const items = []; let typeId = idf.typeId;
+  if (typeId === '__new') {
+    const nm = $('#idNewType').value.trim() || d.name;
+    const ex = typeList().find(t => t.name.toLowerCase() === nm.toLowerCase());
+    if (ex) typeId = ex.id; else { typeId = 't-' + Store.newId(); items.push({ collection: 'types', id: typeId, doc: { name: nm, category: d.category, examples: [] } }); }
+  }
+  if (typeId && $('#idTeach').checked) {
+    const pending = items.find(i => i.id === typeId); const base = pending ? pending.doc : { ...types.get(typeId) };
+    const add = idf.photos.filter(p => p.embedding).map(p => ({ e: p.embedding, t: p.thumb, at: Date.now() }));
+    const doc = { ...base, examples: [...(base.examples || []), ...add].slice(-40) };
+    if (pending) pending.doc = doc; else items.push({ collection: 'types', id: typeId, doc });
+  }
+  const tag = d.tag || nextTag(); const exId = idf.existing && assets.has(idf.existing) ? idf.existing : null;
+  const dup = !exId && [...assets.values()].find(a => String(a.tag).toLowerCase() === tag.toLowerCase());
+  if (dup) { toast(`Tag ${tag} is already used`); return; }
+  const id = exId || newId(tag);
+  const base = exId ? assets.get(exId) : { status: 'in', holder: '', due: '', createdAt: Date.now() };
+  const doc = withHist({ ...base, ...d, tag, typeId: typeId || base.typeId || '' }, { act: exId ? 'edit' : 'add', who: staff });
+  items.push({ collection: 'assets', id, doc });
+  try { await Store.putMany(items); } catch (e) { toast('This device is out of storage space. Download a backup and remove old items.'); return; }
+  const prev = exId ? assets.get(exId) : null;
+  idf = null;
+  toast(exId ? 'Updated ' + doc.name : 'Added ' + doc.name, prev ? () => save(id, prev) : () => del('assets', id));
+  if (scanMode) actionSheet(id); else showAsset(id);
+}
+
+/* ---------- teach item types ---------- */
+function renderTeach() {
+  const list = typeList();
+  const used = Store.bytesUsed(), pct = Math.round(used / (5 * 1024 * 1024) * 100);
+  return `<p style="max-width:760px;margin:0 0 14px;color:var(--mute)">Give each kind of equipment 8–15 photos: front and back, different angles, tables and lighting. The more variety, the better the guesses. Each photo is turned into a list of numbers on this device; only a small thumbnail is kept.</p>
+  <form id="newType" class="card"><h2>Add an item type</h2><div class="two" style="margin:10px 0"><input name="name" placeholder="e.g. VEX V5 Controller" required aria-label="Item type name"><input name="category" list="dlCat" placeholder="Category, e.g. Electronics" aria-label="Category"></div><button class="btn pri">Add type</button></form>
+  ${list.map(t => { const n = t.examples.length; return `<div class="card"><h2>${esc(t.name)}</h2><p>${esc(t.category || 'No category')} · ${n} photo${n === 1 ? '' : 's'}${n < 8 ? ` · add ${8 - n} more for good results` : ''}</p>
+   ${n ? `<div class="thumbs">${t.examples.slice(-16).map(x => `<img src="${safeImg(x.t)}" alt="">`).join('')}</div>` : ''}
+   <div class="acts"><label class="btn pri">${CAMERA_SVG}Take photo<input type="file" accept="image/*" capture="environment" data-teach="${esc(t.id)}" hidden></label><label class="btn">Choose photos<input type="file" accept="image/*" multiple data-teach="${esc(t.id)}" hidden></label>${n ? `<button class="btn" data-tundo="${esc(t.id)}">Remove last photo</button>` : ''}<button class="btn danger" data-tdel="${esc(t.id)}">Delete type</button></div></div>`; }).join('')}
+  ${list.length ? `<div class="card"><h2>Test it</h2><p>Take a photo of any item to see what the app thinks it is. Nothing is saved.</p><label class="btn blue">${CAMERA_SVG}Test with a photo<input type="file" accept="image/*" capture="environment" id="tTest" hidden></label><div id="tRes"></div></div>` : ''}
+  <p class="note">Storage used on this device: about ${pct}% of what the browser allows.</p>`;
+}
+let teaching = false;
+async function teachPhotos(typeId, files) {
+  if (teaching) return toast('Still learning the last photos…');
+  teaching = true; let added = 0;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      toast(`Learning photo ${i + 1} of ${files.length}…`);
+      const canvas = await Vision.fileToImage(files[i]);
+      const e = await Vision.embed(canvas, t => toast(t));
+      const t = types.get(typeId); if (!t) break;
+      await Store.put('types', typeId, { ...t, examples: [...(t.examples || []), { e, t: Vision.thumbOf(canvas), at: Date.now() }].slice(-40) });
+      added++;
+    }
+    toast(`Learned ${added} photo${added === 1 ? '' : 's'}`);
+  } catch (err) { toast(err.message === 'Storage is full' ? 'This device is out of storage space.' : (err.message || "Couldn't learn that photo")); }
+  teaching = false;
+}
+async function testPhoto(file) {
+  const box = $('#tRes'); if (!box) return;
+  box.innerHTML = '<div class="spin"></div>';
+  try {
+    const canvas = await Vision.fileToImage(file);
+    const e = await Vision.embed(canvas, t => { box.innerHTML = `<p class="note">${esc(t)}</p>`; });
+    const r = Vision.classify(e, typeList()).slice(0, 3);
+    box.innerHTML = `<div class="testres"><img src="${safeImg(Vision.thumbOf(canvas))}" alt=""><ol>${r.map(x => `<li><b>${esc(x.name)}</b> <span>${Math.round(x.score * 100)}% of the vote · match ${x.sim.toFixed(2)}</span></li>`).join('')}</ol></div><p class="note">A match of 0.70 or more is a confident guess. Below 0.55 the app says it isn't sure.</p>`;
+  } catch (err) { box.innerHTML = `<p class="note">${esc(err.message || "Couldn't test that photo")}</p>`; }
+}
+
 /* ---------- navigation & events ---------- */
 function go(v) {
-  if (v === 'add') return formAsset();
+  if (v === 'add') return startIdentify({});
   if (v === 'sample') return loadSamples();
   if (v === 'clear') { q = ''; cat = ''; loc = ''; filter = 'all'; $('#q').value = ''; return render(); }
   view = v; if (v !== 'assets') filter = 'all';
@@ -553,7 +761,7 @@ function confirmSheet(title, msg, okLbl, fn) {
 
 document.addEventListener('click', e => { if (e.target.closest('[data-scan]')) { e.preventDefault(); openScanner(); } });
 $('#nav').onclick = e => { const b = e.target.closest('[data-v]'); if (b) go(b.dataset.v); };
-$('#addB').onclick = () => formAsset();
+$('#addB').onclick = () => startIdentify({});
 $('#stats').onclick = e => { const b = e.target.closest('.stat'); if (!b) return; filter = filter === b.dataset.f ? 'all' : b.dataset.f; view = 'assets'; render(); };
 $('#q').oninput = e => { q = e.target.value.trim(); if (view === 'setup') view = 'assets'; render(); };
 $('#q').onkeydown = e => { // USB / Bluetooth scanners type the code and press Enter
@@ -584,10 +792,20 @@ $('#view').addEventListener('click', e => {
   const r = e.target.closest('[data-id]'); if (r) return showAsset(r.dataset.id);
   const g = e.target.closest('[data-go]'); if (g) return go(g.dataset.go);
   const lf = e.target.closest('[data-lf]'); if (lf) { logF = lf.dataset.lf; return render(); }
+  const td = e.target.closest('[data-tdel]'); if (td) { const t = types.get(td.dataset.tdel); return confirmSheet('Delete item type?', `“${esc(t.name)}” and its ${(t.examples || []).length} taught photos will be removed. Items keep their names.`, 'Delete', () => Store.remove('types', td.dataset.tdel)); }
+  const tu = e.target.closest('[data-tundo]'); if (tu) { const t = types.get(tu.dataset.tundo); return Store.put('types', tu.dataset.tundo, { ...t, examples: (t.examples || []).slice(0, -1) }); }
   const x = e.target.closest('[data-x]'); if (x) doX(x.dataset.x);
 });
-$('#view').addEventListener('submit', e => { if (e.target.id === 'stf') { e.preventDefault(); setStaff($('#stIn').value); $('#stIn').blur(); toast('Name saved on this device'); } });
+$('#view').addEventListener('submit', async e => {
+  if (e.target.id === 'newType') {
+    e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); const name = String(d.name || '').trim(); if (!name) return;
+    if (typeList().some(t => t.name.toLowerCase() === name.toLowerCase())) return toast('That item type already exists');
+    await Store.put('types', 't-' + Store.newId(), { name, category: String(d.category || '').trim(), examples: [] }); toast('Added ' + name + '. Now add photos.'); return;
+  }
+  if (e.target.id === 'stf') { e.preventDefault(); setStaff($('#stIn').value); $('#stIn').blur(); toast('Name saved on this device'); } });
 $('#view').addEventListener('change', e => {
+  if (e.target.dataset && e.target.dataset.teach) { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) teachPhotos(e.target.dataset.teach, fs); return; }
+  if (e.target.id === 'tTest') { const fl = e.target.files[0]; e.target.value = ''; if (fl) testPhoto(fl); return; }
   const f = e.target.files && e.target.files[0]; if (!f) return;
   const r = new FileReader();
   if (e.target.id === 'csvF') { r.onload = () => preview(String(r.result)); r.readAsText(f); }
@@ -625,6 +843,8 @@ addEventListener('hashchange', route);
 let first = true;
 Store.subscribe(d => {
   assets = new Map(Object.entries(d.assets));
+  types = new Map(Object.entries(d.types || {}));
+  if (idf && $('#idType')) fillTypeSelect();
   loans = new Map(Object.entries(d.loans));
   render();
   if (openId && !formOpen) { assets.has(openId) ? showAsset(openId) : closeSheet(); }
