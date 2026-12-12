@@ -547,23 +547,25 @@ const safeImg = u => (typeof u === 'string' && u.startsWith('data:image/')) ? es
 function startIdentify(preset) {
   idf = { preset, photos: [], typeId: '', dirty: new Set(), src: {}, autoType: '' };
   openSheet(`${head('Add item')}
-  <p style="margin:6px 0 14px;color:var(--mute)">Take a photo and the app fills in what it can: what the item is, its barcode, and the serial number printed under the barcode. Then you pick the team. A photo of the back, close up, works best.</p>
+  <div class="stepper"><span class="on">1 Device</span><span>2 Barcode</span><span>3 Details</span></div>
+  <h3 style="font-size:19px;margin:14px 0 4px">Take a photo of the device</h3>
+  <p style="margin:0 0 14px;color:var(--mute)">Show the whole item, like the front of the controller. The app uses it to work out what the item is.</p>
   ${preset.tag ? `<p>Tag <b>${esc(preset.tag)}</b> will be used.</p>` : ''}
-  <div class="big"><label class="btn pri">${CAMERA_SVG}Take photo<input type="file" id="idCam" accept="image/*" capture="environment" hidden></label><label class="btn">Choose photos<input type="file" id="idLib" accept="image/*" multiple hidden></label></div>
+  <div class="big"><label class="btn pri">${CAMERA_SVG}Take device photo<input type="file" data-role="device" accept="image/*" capture="environment" hidden></label><label class="btn">Choose photo<input type="file" data-role="device" accept="image/*" hidden></label></div>
   <p style="text-align:center;margin:10px 0 0"><button class="btn" id="idManual" style="min-height:40px;font-size:14px">Skip photos and type it in</button></p>`, true);
   bindIdInputs();
   $('#idManual').onclick = () => formAsset(null, preset.tag);
 }
 function bindIdInputs() {
-  for (const el of document.querySelectorAll('#panel input[type=file][data-idph], #idCam, #idLib')) {
-    el.onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addIdPhotos(fs); };
+  for (const el of document.querySelectorAll('#panel input[type=file][data-role]')) {
+    el.onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addIdPhoto(fs[0], el.dataset.role); };
   }
 }
 
 function renderIdentify() {
   const f = (n, l, x = '') => `<label for="id_${n}">${l} <span class="hint" id="h_${n}"></span></label><input id="id_${n}" name="${n}" ${x}>`;
   openSheet(`${head('Add item')}
-  <div class="idphotos" id="idPhotos"></div>
+  <div id="idSteps"></div>
   <p class="idstep" id="idStep"></p>
   <div id="idGuess"></div><div id="idExisting"></div>
   <form id="idForm" autocomplete="off">
@@ -602,7 +604,7 @@ function applyType(id) {
   idTeachLabel();
 }
 function idTeachLabel() {
-  const t = types.get(idf.typeId); const n = idf.photos.filter(p => p.embedding).length;
+  const t = types.get(idf.typeId); const n = idf.photos.filter(p => p.role === 'device' && p.embedding).length;
   const lbl = $('#idTeachLbl'); if (!lbl) return;
   lbl.textContent = idf.typeId === '__new' ? `Teach the new type with ${n === 1 ? 'this photo' : 'these ' + n + ' photos'}` : t ? `Use ${n === 1 ? 'this photo' : 'these photos'} to teach “${t.name}” (${(t.examples || []).length} so far)` : 'Use these photos to teach the item type';
   $('#idTeach').closest('.chk').hidden = !n;
@@ -626,7 +628,7 @@ function idCheckExisting() {
   }
 }
 function idGuess() {
-  const ems = idf.photos.filter(p => p.embedding).map(p => p.embedding);
+  const ems = idf.photos.filter(p => p.role === 'device' && p.embedding).map(p => p.embedding);
   if (!ems.length || !types.size) return [];
   const tl = typeList(), sum = new Map(), sim = new Map();
   for (const e of ems) for (const r of Vision.classify(e, tl)) { sum.set(r.typeId, (sum.get(r.typeId) || 0) + r.score / ems.length); sim.set(r.typeId, Math.max(sim.get(r.typeId) || 0, r.sim)); }
@@ -635,16 +637,24 @@ function idGuess() {
 function idUpdate() {
   if (!idf || !$('#idForm')) return;
   // photos
-  $('#idPhotos').innerHTML = idf.photos.map(p => p.thumb ? `<img src="${safeImg(p.thumb)}" alt="">` : '<span class="ph-wait"></span>').join('') +
-    `<label class="addph" title="Add a photo">${CAMERA_SVG}<span>Add photo</span><input type="file" data-idph accept="image/*" capture="environment" hidden></label>`;
+  const dev = idf.photos.find(p => p.role === 'device'), bar = idf.photos.find(p => p.role === 'barcode');
+  const pic = p => p ? (p.thumb ? `<img src="${safeImg(p.thumb)}" alt="">` : '<span class="ph-wait"></span>') : '';
+  const barDone = bar && bar.done, barFound = bar && bar.barcode;
+  $('#idSteps').innerHTML = `<div class="stepper"><span class="${dev ? 'ok' : 'on'}">1 Device</span><span class="${barFound ? 'ok' : dev ? 'on' : ''}">2 Barcode</span><span class="${barFound ? 'on' : ''}">3 Details</span></div>
+  <div class="stepcard okc">${pic(dev)}<div><b>Device photo</b><span>${dev && !dev.done ? 'Recognizing…' : 'Used to recognize the item'}</span></div><label class="btn small">Retake<input type="file" data-role="device" accept="image/*" capture="environment" hidden></label></div>
+  ${bar ? `<div class="stepcard ${barFound ? 'okc' : barDone ? 'bad' : ''}">${pic(bar)}<div><b>Barcode photo</b><span>${!barDone ? 'Reading barcode and serial…' : barFound ? 'Read ' + esc(bar.barcode.text) : "No barcode found. Get closer, fill the photo with the barcode, and retake."}</span></div><label class="btn small${barDone && !barFound ? ' pri' : ''}">Retake<input type="file" data-role="barcode" accept="image/*" capture="environment" hidden></label></div>`
+    : `<div class="stepcard next"><div><b>Now take a photo of the barcode</b><span>Close up, with the serial number underneath in the shot.</span></div></div>
+       <div class="big" style="margin-top:8px"><label class="btn pri">${CAMERA_SVG}Take barcode photo<input type="file" data-role="barcode" accept="image/*" capture="environment" hidden></label><label class="btn">Choose photo<input type="file" data-role="barcode" accept="image/*" hidden></label></div>
+       <p style="text-align:center;margin:6px 0 0"><button type="button" class="btn small" id="idNoBar">No barcode on this item</button></p>`}`;
   bindIdInputs();
-  // barcode
-  const withBc = idf.photos.find(p => p.barcode);
+  const nb = $('#idNoBar'); if (nb) nb.onclick = () => { idf.noBarcode = true; nb.closest('p').hidden = true; $('#idStep').textContent = 'A tag will be created for it. You can print a QR label later.'; };
+  // barcode: prefer the barcode photo
+  const withBc = (bar && bar.barcode) ? bar : idf.photos.find(p => p.barcode);
   if (withBc) setIdField('tag', withBc.barcode.text, 'barcode');
   // serial: the reading with the most agreement across photos
-  const ser = idf.photos.map(p => p.serial).filter(s => s && s.text).sort((a, b) => b.votes - a.votes)[0];
+  const ser = idf.photos.filter(p => p.role === 'barcode').map(p => p.serial).filter(s => s && s.text).sort((a, b) => b.votes - a.votes)[0];
   if (ser) setIdField('serial', ser.text, 'photo');
-  const crop = idf.photos.map(p => p.serial).find(s => s && s.crop);
+  const crop = idf.photos.filter(p => p.role === 'barcode').map(p => p.serial).find(s => s && s.crop);
   $('#idCrop').innerHTML = crop ? `<div class="crop"><img src="${safeImg(crop.crop)}" alt="Area under the barcode"><span>Area the serial was read from. Compare it with the box above.</span></div>` : '';
   // item type
   const g = idGuess(); const box = $('#idGuess');
@@ -653,27 +663,31 @@ function idUpdate() {
     const top = g[0]; const sure = top.sim >= 0.7 ? 'Very likely' : top.sim >= 0.55 ? 'Probably' : 'Not sure, maybe';
     box.innerHTML = `<div class="guess${top.sim < 0.55 ? ' low' : ''}"><span>${sure}</span><b>${esc(top.name)}</b>${g[1] ? `<small>Next closest: ${esc(g[1].name)}</small>` : ''}</div>`;
     if (!idf.dirty.has('type') && top.sim >= 0.55 && idf.autoType !== top.id) { idf.autoType = top.id; $('#idType').value = top.id; applyType(top.id); $('#h_type').textContent = 'recognized'; }
-  } else if (idf.photos.some(p => p.embedding) && !types.size) {
+  } else if (idf.photos.some(p => p.role === 'device' && p.embedding) && !types.size) {
     box.innerHTML = `<div class="guess low"><span>The app hasn't been taught any item types yet.</span><b>Choose “+ New item type” below</b><small>These photos will teach it, so next time it recognizes this kind of item.</small></div>`;
   } else if (idf.photos.some(p => p.typeError)) {
     box.innerHTML = `<div class="guess low"><span>Recognition isn't available right now</span><small>${esc(idf.photos.find(p => p.typeError).typeError)}</small></div>`;
   } else box.innerHTML = '';
-  if (!busy) $('#idStep').textContent = idf.photos.some(p => !p.barcode) && !withBc ? 'No barcode found yet. Add a photo of the back, close up.' : '';
+  if (!busy && !idf.noBarcode) $('#idStep').textContent = '';
   idTeachLabel();
 }
-async function addIdPhotos(files) {
+async function addIdPhoto(file, role) {
   const mine = idf; if (!mine) return;
-  if (!$('#idForm')) renderIdentify();
-  for (const file of files) {
-    const ph = { thumb: '', barcode: null, serial: null, team: '', embedding: '', done: false }; mine.photos.push(ph); idUpdate();
-    try {
-      await Vision.readPhoto(file, {
-        onStep: t => { if (idf === mine && $('#idStep')) $('#idStep').textContent = t; },
-        onPart: (k, v) => { ph[k] = v; if (idf === mine) idUpdate(); },
-      });
-    } catch (e) { toast(e.message || "Couldn't read that photo"); }
-    ph.done = true; if (idf === mine) idUpdate();
-  }
+  // a retake replaces the earlier photo for that step
+  mine.photos = mine.photos.filter(p => p.role !== role);
+  if (role === 'device') mine.autoType = '';
+  if (role === 'barcode') { mine.src.serial === 'photo' && !mine.dirty.has('serial') && $('#id_serial') && ($('#id_serial').value = ''); }
+  const ph = { role, thumb: '', barcode: null, serial: null, embedding: '', done: false }; mine.photos.push(ph);
+  if (!$('#idForm')) renderIdentify(); else idUpdate();
+  if (role === 'barcode') { const el = $('#idSteps'); el && el.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+  try {
+    await Vision.readPhoto(file, {
+      wantType: role === 'device', wantText: role === 'barcode',
+      onStep: t => { if (idf === mine && $('#idStep')) $('#idStep').textContent = t; },
+      onPart: (k, v) => { ph[k] = v; if (idf === mine) idUpdate(); },
+    });
+  } catch (e) { toast(e.message || "Couldn't read that photo"); }
+  ph.done = true; if (idf === mine) idUpdate();
 }
 async function saveIdentify() {
   const form = $('#idForm'); const d = Object.fromEntries(new FormData(form)); for (const k in d) d[k] = String(d[k]).trim();
@@ -687,7 +701,7 @@ async function saveIdentify() {
   }
   if (typeId && $('#idTeach').checked) {
     const pending = items.find(i => i.id === typeId); const base = pending ? pending.doc : { ...types.get(typeId) };
-    const add = idf.photos.filter(p => p.embedding).map(p => ({ e: p.embedding, t: p.thumb, at: Date.now() }));
+    const add = idf.photos.filter(p => p.role === 'device' && p.embedding).map(p => ({ e: p.embedding, t: p.thumb, at: Date.now() }));
     const doc = { ...base, examples: [...(base.examples || []), ...add].slice(-40) };
     if (pending) pending.doc = doc; else items.push({ collection: 'types', id: typeId, doc });
   }
