@@ -161,6 +161,11 @@ a.vizLink { display: inline-flex; align-items: center; gap: 6px; margin: -6px 0 
 a.vizLink:hover { text-decoration: underline; }
 @media (max-width: 900px) { .vizSide { grid-template-columns: 1fr; } .vizSec + .vizSec { border-left: 0; border-top: 1px solid var(--line); } }
 
+/* import */
+.impBtns { display: flex; flex-wrap: wrap; gap: 8px; }
+.impBtns .btn { width: auto; padding: 0 12px; height: 34px; }
+body.dropping::after { content: 'Drop to import: a project folder, .zip, .v5cpp or .cpp files'; position: fixed; inset: 12px; z-index: 500; display: flex; align-items: center; justify-content: center; border: 3px dashed var(--accent); border-radius: 16px; background: #0b0d12cc; color: var(--accent); font-size: 20px; font-weight: 700; pointer-events: none; }
+body.light.dropping::after { background: #ffffffd9; }
 .archBack { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line2); color: var(--muted); font-size: 12px; text-decoration: none; white-space: nowrap; margin-right: 4px; }
 .archBack:hover { color: var(--text); border-color: #4a5366; }
 /* menu bar */
@@ -606,7 +611,8 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
   <textarea id="askText" spellcheck="false" style="display:none;width:100%;height:280px;background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:6px;font:12px var(--mono);padding:8px;resize:vertical"></textarea></div>
   <footer><button class="btn" id="askCancel">Cancel</button><button class="btn primary" id="askOk">OK</button></footer>
 </div></div>
-<input type="file" id="importFile" accept=".json,application/json" style="display:none">
+<input type="file" id="importFile" multiple accept=".json,.zip,.v5cpp,.v5code,.cpp,.cc,.c,.h,.hpp,.v5blocks,.v5python,application/json,application/zip" style="display:none">
+<input type="file" id="importFolder" webkitdirectory multiple style="display:none">
 <script>window.RRSIM_CLOUD = { api: "https://robot-archive-api-production.up.railway.app/api/sim/projects" };</script>
 <script>
 // ============================================================================
@@ -6290,9 +6296,7 @@ const RobotModels = (() => {
     const p = currentProject(); if (!p) return;
     if (v === 'export') { persist(); await showCopy('Export project', `Copy this and save it as <code>${esc(safeName(p.name))}.json</code> (or paste it into an email / Google Classroom). Use ⋯ → Import to load it again.`, JSON.stringify({ format: 'rrsim-project', version: 1, name: p.name, template: p.template, style: p.style, robot: p.robot, files: p.files }, null, 2)); }
     else if (v === 'import') {
-      const r = await ask({ title: 'Import project', message: 'Paste an exported project below, or choose a .json file.', text: '', ok: 'Import', cancel: 'Choose file…' });
-      if (r === null) { $('#importFile').click(); return; }
-      importJson(r, 'Imported project');
+      openImport();
     }
     else if (v === 'download') { await showCopy(activeFile, 'The current file:', docs[activeFile].getValue()); }
     else if (v === 'rename') { const n = await ask({ title: 'Rename project', input: p.name, ok: 'Rename' }); if (n) { p.name = n.trim(); persist(); renderProjSel(); } }
@@ -6300,7 +6304,175 @@ const RobotModels = (() => {
     else if (v === 'reset') { if (await ask({ title: 'Reset files', message: `Replace all files in <b>${esc(p.name)}</b> with a fresh ${esc(Templates.LIST.find(t => t.id === p.template).name)} for the ${esc(SIM.preset.name)}? Your changes will be lost.`, ok: 'Reset files', danger: true })) { p.files = p.lesson && Lessons.LIST.find(l => l.id === p.lesson) ? Lessons.files(Lessons.LIST.find(l => l.id === p.lesson), SIM.preset) : Templates.make(p.template, SIM.preset); p.robot = SIM.preset.id; save(LS.projects, projects); openProject(p.id); } }
     else if (v === 'delete') { if (Object.keys(projects).length <= 1) { await ask({ title: 'Delete project', message: 'You need at least one project. Create another one first.', cancel: '' }); return; } if (await ask({ title: 'Delete project', message: `Delete <b>${esc(p.name)}</b>? This can't be undone.`, ok: 'Delete', danger: true })) { delete projects[p.id]; save(LS.projects, projects); openProject(Object.values(projects).sort((a, b) => b.updated - a.updated)[0].id); } }
   }
-  $('#importFile').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; importJson(await f.text(), f.name.replace(/\.json$/, '')); };
+  $('#importFile').onchange = async (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) importEntries(fs.map(f => ({ path: f.name, file: f })), fs.length === 1 ? fs[0].name : 'Imported project'); };
+  $('#importFolder').onchange = async (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) importEntries(fs.map(f => ({ path: f.webkitRelativePath || f.name, file: f })), (fs[0].webkitRelativePath || '').split('/')[0] || 'Imported project'); };
+
+  // ------------------------------------------------------------ import from anywhere
+  // A project folder (VEXcode, the VEX VS Code extension, PROS, JAR-Template), a .zip of one,
+  // a VEXcode .v5cpp file, loose .cpp/.h files, or a project exported from this simulator.
+  // Only the student's own code comes in; the libraries the simulator provides are left out.
+  function openImport() {
+    closeMenu && closeMenu();
+    ask({ title: 'Import a project', ok: 'Import pasted text', cancel: 'Cancel', text: '',
+      message: `<div class="impBtns"><button class="btn primary" id="impFolderBtn">📁 Choose a project folder…</button><button class="btn" id="impFileBtn">📄 Choose files…</button></div>
+        <div class="note" style="margin:8px 0 4px">Works with a <b>VEXcode</b>, <b>VEX VS Code extension</b>, <b>PROS</b> or <b>JAR-Template</b> project folder, a <b>.zip</b> of one, a VEXcode <b>.v5cpp</b> file, loose <b>.cpp / .h</b> files, or a project exported from this simulator. The simulator works out which kind it is. You can also drag a folder or file onto the page.</div>
+        <div class="note" style="margin-top:8px">Or paste a project exported from this simulator, or a whole <code>main.cpp</code>:</div>` }).then(r => { if (r && r.trim()) importPasted(r); });
+    setTimeout(() => {
+      $('#impFolderBtn').onclick = () => { $('#askCancel').click(); $('#importFolder').click(); };
+      $('#impFileBtn').onclick = () => { $('#askCancel').click(); $('#importFile').click(); };
+    }, 0);
+  }
+  function importPasted(txt) {
+    const t = txt.trim();
+    if (t.startsWith('{')) return importEntries([{ path: 'pasted.json', text: t }], 'Imported project');
+    return importEntries([{ path: 'src/main.cpp', text: txt }], 'Pasted program');
+  }
+  // drag a folder or files onto the page
+  window.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); document.body.classList.add('dropping'); } });
+  window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+  window.addEventListener('drop', async (e) => {
+    if (![...(e.dataTransfer?.types || [])].includes('Files')) return;
+    e.preventDefault(); document.body.classList.remove('dropping');
+    const items = [...e.dataTransfer.items].map(it => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+    const out = [];
+    const walk = async (ent, path) => {
+      if (out.length > 4000) return;
+      if (ent.isFile) { out.push({ path: path + ent.name, getFile: () => new Promise((res, rej) => ent.file(res, rej)) }); return; }
+      if (/^(\.git|node_modules|bin|build|firmware|\.d)$/i.test(ent.name)) return;
+      const rd = ent.createReader(); let batch;
+      do { batch = await new Promise((res) => rd.readEntries(res, () => res([]))); for (const c of batch) await walk(c, path + ent.name + '/'); } while (batch.length);
+    };
+    for (const ent of items) await walk(ent, '');
+    if (out.length) importEntries(out, items.length === 1 ? items[0].name : 'Imported project');
+  });
+
+  // read a .zip in the browser (stored or deflated entries)
+  async function unzip(buf) {
+    const dv = new DataView(buf), u8 = new Uint8Array(buf), out = [];
+    let eocd = -1; for (let i = u8.length - 22; i >= Math.max(0, u8.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('this .zip file could not be read');
+    let p = dv.getUint32(eocd + 16, true); const n = dv.getUint16(eocd + 10, true);
+    for (let k = 0; k < n; k++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) break;
+      const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nlen)); p += 46 + nlen + xlen + clen;
+      if (name.endsWith('/')) continue;
+      const lo = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true);
+      const data = u8.subarray(lo, lo + csize);
+      out.push({ path: name, getText: async () => {
+        if (method === 0) return new TextDecoder().decode(data);
+        if (method === 8) { const ds = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')); return await new Response(ds).text(); }
+        throw new Error('unsupported zip compression');
+      } });
+    }
+    return out;
+  }
+  const readEntry = async (e) => e.text != null ? e.text : e.getText ? e.getText() : (e.file || await e.getFile()).text();
+  const sizeOf = (e) => e.file ? e.file.size : 0;
+  const CODE_RE = /\.(c|cc|cpp|h|hpp)$/i;
+  const LIB_RE = /^(src|include)\/(pros|okapi|display|liblvgl|lvgl|EZ-Template|lemlib|JAR-Template)\//i;
+  const LIB_FILES = /^include\/(api\.h|pros\.h)$/i;
+  const SKIP_RE = /(^|\/)(\.git|node_modules|bin|build|firmware|\.d|vex|static|out)\//i;
+
+  async function importEntries(entries, sourceName) {
+    try {
+      entries = entries.map(e => Object.assign(e, { path: e.path.replace(/\\/g, '/').replace(/^\.\//, '') }));
+      // one file that is a whole project by itself
+      if (entries.length === 1) {
+        const e = entries[0], low = e.path.toLowerCase();
+        if (low.endsWith('.zip')) { const f = e.file || await e.getFile(); return importEntries(await unzip(await f.arrayBuffer()), f.name.replace(/\.zip$/i, '')); }
+        if (/\.(v5blocks|v5python|py|iqblocks|iqpython)$/.test(low)) throw new Error('This is a Blocks or Python project. The simulator runs C++ only: open it in VEXcode and use File → Save As to make a C++ (.v5cpp) project, or convert Blocks to text first.');
+        if (/\.(json|v5cpp|v5code)$/.test(low)) {
+          const txt = await readEntry(e); let j = null; try { j = JSON.parse(txt); } catch (err) { }
+          if (j && j.format === 'rrsim-project') return importJson(txt, sourceName.replace(/\.json$/i, ''));
+          if (j && typeof j.textContent === 'string') return finishImport({ kind: 'vexcode', source: 'VEXcode V5', name: (j.title || sourceName).replace(/\.(v5cpp|v5code)$/i, ''), files: [{ name: 'src/main.cpp', content: j.textContent }], skipped: [], notes: [] });
+          if (low.endsWith('.json')) throw new Error('This .json file is not a project exported from this simulator.');
+        }
+      }
+      // find the project root: the folder that holds src/ (or project.pros, or the VEX settings)
+      const roots = new Map();
+      for (const e of entries) {
+        const m = /^(.*?)(src\/[^/]+\.(c|cc|cpp)|project\.pros|\.vscode\/vex_project_settings\.json|[^/]+\.v5code)$/i.exec(e.path);
+        if (m && !SKIP_RE.test(e.path)) { const r = m[1]; if (!/(^|\/)(src|include)\/$/i.test(r)) roots.set(r, (roots.get(r) || 0) + 1); }
+      }
+      let root = '';
+      if (roots.size > 1) {
+        const list = [...roots.keys()].sort();
+        const pick = await ask({ title: 'Several projects found', message: `This folder holds ${list.length} projects. Which one should come in?`, input: list[0].replace(/\/$/, '') || '(top folder)', ok: 'Import this one',
+          suggest: async () => ({ head: 'Projects in this folder', items: list.map(r => ({ value: r.replace(/\/$/, '') || '(top folder)', sub: '' })) }), pickSubmits: true });
+        if (pick === null) return;
+        root = list.find(r => (r.replace(/\/$/, '') || '(top folder)') === pick) ?? list[0];
+      } else if (roots.size === 1) root = [...roots.keys()][0];
+      else {
+        // no src/ folder: loose files, or a folder of them
+        const tops = new Set(entries.map(e => e.path.split('/').length > 1 ? e.path.split('/')[0] + '/' : ''));
+        root = tops.size === 1 ? [...tops][0] : '';
+      }
+      const inRoot = entries.filter(e => e.path.startsWith(root)).map(e => Object.assign({}, e, { rel: e.path.slice(root.length) }));
+      const has = (re) => inRoot.some(e => re.test(e.rel));
+      const kept = [], skipped = [];
+      for (const e of inRoot) {
+        if (!CODE_RE.test(e.rel)) continue;
+        if (SKIP_RE.test(e.rel)) continue;
+        if (LIB_RE.test(e.rel) || LIB_FILES.test(e.rel)) { skipped.push(e.rel); continue; }
+        if (sizeOf(e) > 400000) { skipped.push(e.rel + ' (too big)'); continue; }
+        let name = e.rel;
+        if (!/^(src|include)\//i.test(name)) name = (/\.h(pp)?$/i.test(name) ? 'include/' : 'src/') + name.split('/').pop();
+        kept.push({ name, e });
+      }
+      if (!kept.length) throw new Error('No C++ code found here. Choose the project folder itself (the one with src and include inside), or its .zip, or a .v5cpp file.');
+      if (kept.length > 60) throw new Error(`That is ${kept.length} code files: pick a single project folder, not a folder of many projects.`);
+      const files = [];
+      for (const k of kept) files.push({ name: k.name, content: await readEntry(k.e) });
+      const all = files.map(f => f.content).join('\n');
+      // what kind of project is it?
+      let kind = 'vexcode';
+      if (has(/^project\.pros$/i) || has(/^include\/(pros|api\.h)/i) || (/#include\s*"main\.h"/.test(all) && /\b(pros::|void\s+opcontrol\s*\()/.test(all))) kind = 'pros';
+      else if (has(/^(src|include)\/JAR-Template\//i) || /JAR-Template|Drive\s+chassis\s*\(/.test(all)) kind = 'jar';
+      const notes = [];
+      if (has(/^(src|include)\/EZ-Template\//i) || /\bez::/.test(all)) notes.push('It uses <b>EZ-Template</b>, which the simulator does not include, so its EZ-Template functions will show as errors.');
+      if (has(/^(src|include)\/lemlib\//i) || /\blemlib::/.test(all)) notes.push('It uses <b>LemLib</b>, which the simulator does not include, so its LemLib functions will show as errors.');
+      // its name
+      let name = sourceName.replace(/\.(zip|v5code)$/i, '');
+      for (const e of inRoot) {
+        if (/^project\.pros$/i.test(e.rel)) { try { const j = JSON.parse(await readEntry(e)); name = (j['py/state'] && j['py/state'].project_name) || name; } catch (err) { } }
+        if (/^\.vscode\/vex_project_settings\.json$/i.test(e.rel)) { try { const j = JSON.parse(await readEntry(e)); if (j.project && j.project.language && j.project.language !== 'cpp') throw new Error('python'); name = (j.project && j.project.name) || name; } catch (err) { if (err.message === 'python') throw new Error('This is a VEX Python project. The simulator runs C++ only.'); } }
+      }
+      if (root && name === 'Imported project') name = root.replace(/\/$/, '').split('/').pop();
+      const source = kind !== 'vexcode' ? null : has(/^\.vscode\/vex_project_settings\.json$/i) ? 'VEX VS Code extension' : (has(/\.v5code$/i) || has(/^vex\/mkenv/i)) ? 'VEXcode Pro V5' : null;
+      if (!root && entries.length === kept.length && kept.length <= 3 && name !== 'Imported project') name = name.replace(/\.(c|cc|cpp|h|hpp)$/i, '');
+      return finishImport({ kind, source, name, files, skipped, notes });
+    } catch (err) { ask({ title: 'Could not import', message: esc(err.message), cancel: '' }); }
+  }
+  async function finishImport({ kind, source, name, files, skipped, notes }) {
+    const all = files.map(f => f.content).join('\n');
+    const tpl = kind === 'pros' ? 'pros' : kind === 'jar' ? 'jar' : (/\bcompetition\s+\w+\s*;/.test(all) ? 'competition' : 'empty');
+    // headers the simulator needs, when the project didn't bring them
+    const base = Templates.make(tpl, SIM.preset);
+    for (const want of ['include/vex.h', 'include/main.h']) {
+      if (files.some(f => f.name === want)) continue;
+      const b = base.find(f => f.name === want); if (b && /#include\s*"(vex|main)\.h"/.test(all)) files.push({ name: want, content: b.content });
+    }
+    // a lone main.cpp whose devices were set up in robot-config files that didn't come along
+    if (kind !== 'pros' && !files.some(f => /robot-config\./i.test(f.name)) && !/\bbrain\s+Brain\b/.test(all) && /robot-config\.h|vexcodeInit\s*\(|\bBrain\b/.test(all)) {
+      for (const want of ['src/robot-config.cpp', 'include/robot-config.h']) { const b = base.find(f => f.name === want); if (b) files.push({ name: want, content: b.content }); }
+      notes.push(`Its robot configuration (<code>robot-config.cpp</code>) wasn't included, so the simulator added one for the ${esc(SIM.preset.name)}. Change the device names and ports there to match the robot.`);
+      if (!files.some(f => f.name === 'include/vex.h')) { const b = base.find(f => f.name === 'include/vex.h'); if (b) files.push({ name: b.name, content: b.content }); }
+    }
+    const label = source || { vexcode: 'VEXcode', pros: 'PROS', jar: 'JAR-Template' }[kind];
+    const fileList = files.map(f => `<code>${esc(f.name)}</code>`).join(', ');
+    const msg = `<p>Found a <b>${label}</b> project${tpl === 'competition' ? ' (competition template)' : ''} with ${files.length} file${files.length > 1 ? 's' : ''}: ${fileList}.</p>` +
+      (skipped.length ? `<p class="note">Left out ${skipped.length} library file${skipped.length > 1 ? 's' : ''} (${esc([...new Set(skipped.map(x => x.split('/').slice(0, 2).join('/')))].slice(0, 4).join(', '))}${skipped.length > 4 ? '…' : ''}): the simulator has its own${kind === 'jar' ? ' JAR-Template drive code' : kind === 'pros' ? ' PROS functions' : ''}.</p>` : '') +
+      notes.map(n => `<p class="note">${n}</p>`).join('') +
+      `<p>Name it:</p>`;
+    const nm = await ask({ title: 'Import project', message: msg, input: name, ok: 'Import' });
+    if (nm === null) return;
+    const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    projects[id] = { id, name: nm.trim() || name, template: tpl, style: Templates.LIST.find(t => t.id === tpl).style, robot: SIM.preset.id, files, imported: kind, created: Date.now(), updated: Date.now() };
+    save(LS.projects, projects); openProject(id);
+    const b = build({ quiet: false });
+    log(b ? 'ok' : 'info', b ? `Imported "${projects[id].name}" (${label}). It builds: press ▶ Run.` : `Imported "${projects[id].name}" (${label}). See the Problems tab for what to fix: usually device ports or functions from a library the simulator doesn't have.`);
+  }
   async function importJson(txt, fallbackName) {
     try {
       const j = JSON.parse(txt);
@@ -6831,7 +7003,7 @@ const RobotModels = (() => {
       { t: 'item', label: 'Reset files to template…', action: () => projectAction('reset') },
       { t: 'sep' },
       { t: 'item', label: 'Export project…', sub: 'Copy it out to save or hand in', action: () => projectAction('export') },
-      { t: 'item', label: 'Import project…', action: () => projectAction('import') },
+      { t: 'item', label: 'Import project…', sub: 'A VEXcode, PROS or JAR-Template folder, .zip, .v5cpp or .cpp files', action: () => projectAction('import') },
       { t: 'item', label: 'Copy current file…', action: () => projectAction('download') },
       { t: 'sep' },
       { t: 'item', label: 'Delete project…', danger: true, action: () => projectAction('delete') },
