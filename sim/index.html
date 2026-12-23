@@ -102,6 +102,65 @@ body.light .cm-s-default .cm-keyword { color: #7c3aed; } body.light .cm-s-defaul
 body.light .cm-s-default .cm-string { color: #2e7d32; } body.light .cm-s-default .cm-number { color: #b45309; }
 body.light .cm-s-default .cm-comment { color: #7b8496; } body.light .cm-s-default .cm-meta { color: #a21caf; }
 
+
+/* Visualize it */
+.editorCol { position: relative; }
+.vizView { position: absolute; inset: 0; z-index: 20; background: var(--bg); display: flex; flex-direction: column; min-height: 0; }
+.vizView[hidden] { display: none; }
+.vizTop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 8px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.vizTitle { display: flex; flex-direction: column; min-width: 0; }
+.vizTitle b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vizKick { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--accent); font-weight: 700; }
+.vizCtl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.vizCtl .btn { width: auto; padding: 0 10px; }
+.vizSpeed { display: inline-flex; border: 1px solid var(--line2); border-radius: 8px; overflow: hidden; }
+.vizSpeed button { background: transparent; border: 0; color: var(--muted); padding: 6px 9px; font: inherit; font-size: 12px; cursor: pointer; }
+.vizSpeed button.on { background: var(--accent); color: #111; font-weight: 700; }
+.vizNow { padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 13px; min-height: 52px; background: var(--panel2); }
+.vizNow .st { font-weight: 700; } .vizNow .st.run { color: #22c55e; } .vizNow .st.pause { color: var(--accent); } .vizNow .st.done { color: var(--muted); }
+.vizNow .chg { margin-top: 3px; font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vizNow .chg b { color: var(--text); font-weight: 600; }
+.vizBody { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.vizCodeWrap { display: flex; flex-direction: column; min-height: 0; }
+.vizFile { font-size: 12px; color: var(--muted); padding: 5px 12px; border-bottom: 1px solid var(--line); font-family: var(--mono); }
+.vizCode { overflow: auto; font: 12.5px/1.6 var(--mono); padding: 4px 0 40px; background: var(--codeBg); color: #d6deeb; }
+body.light .vizCode { color: #1b2130; }
+.vl { display: grid; grid-template-columns: 40px 46px 1fr; white-space: pre; position: relative; --heat: 0; background: rgba(245, 165, 36, calc(var(--heat) * 0.28)); }
+.vl .ln { color: #5d6579; text-align: right; padding-right: 8px; user-select: none; }
+.vl .hc { color: var(--accent); font-size: 11px; text-align: right; padding-right: 8px; opacity: .85; }
+.vl.focus { box-shadow: inset 3px 0 0 #4c8dff; }
+.vl.focus .ln { color: #8bb6ff; }
+.vl.cur { background: rgba(34, 197, 94, 0.32); box-shadow: inset 3px 0 0 #22c55e; }
+.vl.cur .ln { color: #22c55e; font-weight: 700; }
+.vl.cur::after { content: '◀'; position: absolute; right: 8px; color: #22c55e; font-size: 11px; }
+.vizSide { border-top: 1px solid var(--line); display: grid; grid-template-columns: 1.4fr 1fr; gap: 0; max-height: 42vh; overflow: auto; background: var(--panel); }
+.vizSec { padding: 8px 12px 10px; min-width: 0; }
+.vizSec + .vizSec { border-left: 1px solid var(--line); }
+.vizSec h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.vizHint { text-transform: none; letter-spacing: 0; font-weight: 400; opacity: .8; }
+.vvar { display: grid; grid-template-columns: minmax(70px, auto) 1fr 96px; gap: 8px; align-items: center; font: 12.5px var(--mono); padding: 2px 4px; border-radius: 5px; transition: background .4s; }
+.vvar .nm { color: #8bb6ff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vvar.g .nm { color: var(--muted); }
+.vvar .val { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vvar.flash { background: rgba(245, 165, 36, .28); transition: none; }
+.vvar canvas { width: 96px; height: 22px; }
+.vnone { color: var(--muted); font-size: 12px; }
+.vbar { display: grid; grid-template-columns: 74px 1fr 46px; gap: 8px; align-items: center; font-size: 12px; margin: 3px 0; }
+.vbar .tr { height: 10px; background: var(--line); border-radius: 5px; position: relative; overflow: hidden; }
+.vbar .tr i { position: absolute; top: 0; bottom: 0; left: 50%; background: #22c55e; }
+.vbar .tr i.neg { background: #ef4444; }
+.vbar .tr::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--muted); }
+.vbar span:last-child { text-align: right; font-family: var(--mono); }
+.vkv { font: 12px var(--mono); color: var(--muted); margin-top: 6px; }
+.vkv b { color: var(--text); font-weight: 600; }
+.vizLegend { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 11.5px; color: var(--muted); padding: 6px 12px; border-top: 1px solid var(--line); background: var(--panel); }
+.vizLegend .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 3px; }
+.vizLegend .sw.cur { background: rgba(34, 197, 94, .6); } .vizLegend .sw.heat { background: rgba(245, 165, 36, .5); } .vizLegend .sw.focus { background: #4c8dff; width: 4px; }
+.vizLegend .mono { font-family: var(--mono); color: var(--accent); }
+a.vizLink { display: inline-flex; align-items: center; gap: 6px; margin: -6px 0 14px; font-size: 13px; font-weight: 600; color: var(--accent); text-decoration: none; }
+a.vizLink:hover { text-decoration: underline; }
+@media (max-width: 900px) { .vizSide { grid-template-columns: 1fr; } .vizSec + .vizSec { border-left: 0; border-top: 1px solid var(--line); } }
+
 .archBack { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line2); color: var(--muted); font-size: 12px; text-decoration: none; white-space: nowrap; margin-right: 4px; }
 .archBack:hover { color: var(--text); border-color: #4a5366; }
 /* menu bar */
@@ -354,6 +413,7 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
     <nav class="menubar" id="menubar">
       <button class="mb" data-menu="file">File</button>
       <button class="mb" data-menu="robot">Robot</button>
+      <button class="mb" data-menu="field">Field</button>
       <button class="mb" data-menu="match">Match</button>
       <button class="mb" data-menu="view">View</button>
       <button class="mb" data-menu="help">Help</button>
@@ -397,6 +457,27 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
     <div class="col editorCol">
       <div class="tabs" id="fileTabs"></div>
       <div class="editorWrap"><div id="editor" style="height:100%"></div></div>
+      <div class="vizView" id="vizView" hidden>
+        <div class="vizTop">
+          <div class="vizTitle"><span class="vizKick">Visualize it</span><b id="vizName"></b></div>
+          <div class="vizCtl">
+            <button class="btn run" id="vizPlay">❚❚ Pause</button>
+            <button class="btn" id="vizStep" title="Run one line, then pause (N)">⏭ Next line</button>
+            <div class="vizSpeed" id="vizSpeed"><button data-s="0.1">0.1×</button><button data-s="0.25">¼×</button><button data-s="0.5">½×</button><button data-s="1">1×</button></div>
+            <button class="btn" id="vizRestart">⟲ Restart</button>
+            <button class="btn" id="vizClose">✕ Close</button>
+          </div>
+        </div>
+        <div class="vizNow" id="vizNow"></div>
+        <div class="vizBody">
+          <div class="vizCodeWrap"><div class="vizFile" id="vizFile"></div><div class="vizCode" id="vizCode"></div></div>
+          <div class="vizSide">
+            <div class="vizSec"><h4>Variables <span class="vizHint">value right now · graph of the last 8 s</span></h4><div id="vizVars"></div></div>
+            <div class="vizSec"><h4>Robot <span class="vizHint">what the code is making it do</span></h4><div id="vizRobot"></div></div>
+          </div>
+        </div>
+        <div class="vizLegend"><span class="sw cur"></span> running now <span class="sw heat"></span> just ran (fades) <span class="sw focus"></span> the code from the lesson <span class="mono">×12</span> times this line has run</div>
+      </div>
       <div class="bottom">
         <div class="tabs" id="bottomTabs">
           <div class="tab active" data-p="problems">Problems <span id="probCount" class="lbl"></span></div>
@@ -705,7 +786,14 @@ const Compiler = (() => {
 
     // state
     const braceStack = []; // 'block' | 'func' | 'init' | 'ctor'
+    // Visualize-it tracing: a parallel stack of the variable names visible in each block
+    const TR = !!ctx.trace, scopes = [];
+    let forNames = [], noTraceNext = false, curFn = null;
+    const traceGlobals = ctx.traceGlobals || (ctx.traceGlobals = []);
+    const bpush = (k, names) => { braceStack.push(k); scopes.push(k === 'func' || k === 'block' ? (names || []) : null); };
+    const bpop = () => { scopes.pop(); const k = braceStack.pop(); if (k === 'func') curFn = null; return k; };
     const loopHeaderEnds = new Set();
+    const loopLine = new Map(); // header end index -> line of the loop keyword (for tracing)
     const closeAs = new Map(); // token index -> replacement text for closing bracket
     let parenDepth = 0;
     let stmtStart = true;
@@ -721,6 +809,10 @@ const Compiler = (() => {
       // toks[i] is the identifier name. returns new index (pointing at token after handled part)
       const nameTok = toks[i];
       ctx.declared.add(nameTok.v);
+      if (TR) {
+        if (funcDepth() > 0) { if (forInitParen >= 0 && parenDepth >= forInitParen) forNames.push(nameTok.v); else { const sc = scopes[scopes.length - 1]; if (sc) sc.push(nameTok.v); } }
+        else if (!type.isClass && !traceGlobals.includes(nameTok.v)) traceGlobals.push(nameTok.v);
+      }
       if (type.isClass) ctx.varTypes[nameTok.v] = type.name;
       else if (ctx.varTypes[nameTok.v] && !funcDepth()) delete ctx.varTypes[nameTok.v];
       emit(nameTok, nameTok.v);
@@ -750,7 +842,7 @@ const Compiler = (() => {
         out.push(' =' + reg + ' new ' + type.name); return { idx: j, closeWrap: !!reg };
       }
       if (nxt.v === '{' ) {
-        if (type.isClass) { out.push(toks[j].pre + ' =' + reg + ' new ' + type.name + '('); closeAs.set(matchIdx(toks, j), ')'); braceStack.push('ctor'); return { idx: j + 1, closeWrap: !!reg, skipBrace: true }; }
+        if (type.isClass) { out.push(toks[j].pre + ' =' + reg + ' new ' + type.name + '('); closeAs.set(matchIdx(toks, j), ')'); bpush('ctor'); return { idx: j + 1, closeWrap: !!reg, skipBrace: true }; }
         out.push(' ='); return { idx: j, closeWrap: false };
       }
       if (nxt.v === '(' && !type.isClass) { out.push(' = '); return { idx: j, closeWrap: false }; }
@@ -771,6 +863,20 @@ const Compiler = (() => {
     while (i < toks.length) {
       const t = toks[i];
       if (t.t === 'eof') { out.push(t.pre); break; }
+      if (TR && t.t !== 'pp') {
+        const top = braceStack[braceStack.length - 1];
+        if (stmtStart && parenDepth === 0 && !decl && !cout && funcDepth() > 0 && (top === 'func' || top === 'block')) {
+          if (noTraceNext) noTraceNext = false;
+          else if (!['}', '{', ';', 'else', 'case', 'default', 'catch'].includes(t.v) && !(t.v === 'while' && lastSig === '}')) {
+            const names = []; for (const sc of scopes) if (sc) for (const n of sc) if (!names.includes(n)) names.push(n);
+            const gl = traceGlobals.filter(n => !names.includes(n));
+            out.push(t.pre + `await __L(${JSON.stringify(file)}, ${t.line}, ${JSON.stringify(curFn)}, () => [${[...names.map(n => `[${JSON.stringify(n)}, () => ${n}]`), ...gl.map(n => `[${JSON.stringify(n)}, () => ${n}, 1]`)].join(', ')}]);`);
+            t.pre = '';
+          }
+        }
+        if (t.v === 'else' || t.v === 'do') noTraceNext = true;
+        else if (t.v === '{' || t.v === ';') noTraceNext = false;
+      }
 
       // ---------- preprocessor
       if (t.t === 'pp') {
@@ -805,7 +911,7 @@ const Compiler = (() => {
         }
         if (t.v === 'namespace') { // namespace X { ... }  -> just a block
           let j = i + 1; if (toks[j].t === 'id') j++;
-          if (toks[j].v === '{') { for (let k = i; k < j; k++) out.push(toks[k].pre); emit(toks[j], '{'); braceStack.push('block'); i = j + 1; continue; }
+          if (toks[j].v === '{') { for (let k = i; k < j; k++) out.push(toks[k].pre); emit(toks[j], '{'); bpush('block', forNames.splice(0)); i = j + 1; continue; }
         }
         if (t.v === 'enum') {
           let j = i + 1; if (toks[j].v === 'class' || toks[j].v === 'struct') j++;
@@ -887,7 +993,7 @@ const Compiler = (() => {
               out.push(t.pre + `async function ${nameTok.v}(${jsParams.join(', ')})`);
               for (let k = i + 1; k <= pe; k++) out.push(toks[k].pre.replace(/[^\n]/g, ''));
               const ob = toks[pe + 1];
-              emit(ob, '{'); braceStack.push('func');
+              emit(ob, '{'); curFn = nameTok.v; bpush('func', jsParams.map(x => x.split('=')[0].trim()));
               i = pe + 2; stmtStart = true; lastSig = '{'; continue;
             }
           }
@@ -934,7 +1040,7 @@ const Compiler = (() => {
         if ((t.v === 'waitUntil' || t.v === 'repeat') && toks[i + 1].v === '(' && !prevIsDot && !ctx.funcs[t.v]) {
           const pe = matchIdx(toks, i + 1);
           if (t.v === 'waitUntil') { emit(t, 'while (!('); closeAs.set(pe, ')) await wait(5, msec)'); }
-          else { emit(t, 'for (let __r = 0, __rn = ('); closeAs.set(pe, '); __r < __rn; __r++)'); if (toks[pe + 1].v === '{') loopHeaderEnds.add(pe); }
+          else { emit(t, 'for (let __r = 0, __rn = ('); closeAs.set(pe, '); __r < __rn; __r++)'); if (toks[pe + 1].v === '{') { loopHeaderEnds.add(pe); loopLine.set(pe, t.line); } }
           parenDepth++; i += 2; lastSig = '('; stmtStart = false; continue;
         }
         // A unit name (degrees, percent, msec...) used in math is almost always a typo for a variable:
@@ -950,7 +1056,7 @@ const Compiler = (() => {
         if (t.v === 'goto') { err(t, "'goto' is not supported"); }
         if ((t.v === 'while' || t.v === 'for') && toks[i + 1].v === '(') {
           const pe = matchIdx(toks, i + 1);
-          if (toks[pe + 1].v === '{') loopHeaderEnds.add(pe);
+          if (toks[pe + 1].v === '{') { loopHeaderEnds.add(pe); loopLine.set(pe, t.line); }
           if (t.v === 'for') { emit(t, 'for'); emit(toks[i + 1], '('); parenDepth++; forInitParen = parenDepth; stmtStart = true; lastSig = '('; i += 2; continue; }
           // warnings: assignment in condition / missing wait in while(true)
         }
@@ -1026,15 +1132,15 @@ const Compiler = (() => {
         }
         if (v === '{') {
           if (exprStartPrev.has(lastSig) && lastSig !== '{' && lastSig !== ':' || (lastSig === '{' && braceStack[braceStack.length - 1] === 'init') || (lastSig === ',' && braceStack[braceStack.length - 1] === 'init')) {
-            emit(t, '['); braceStack.push('init'); i++; lastSig = '['; continue;
+            emit(t, '['); bpush('init'); i++; lastSig = '['; continue;
           }
           emit(t, '{');
-          braceStack.push('block');
-          if (loopHeaderEnds.has(i - 1) || (toks[i - 1] && toks[i - 1].v === 'do')) out.push(' await __loop();');
+          bpush('block', forNames.splice(0));
+          if (loopHeaderEnds.has(i - 1) || (toks[i - 1] && toks[i - 1].v === 'do')) { out.push(' await __loop();'); if (TR && loopLine.has(i - 1)) out.push(` __LL(${JSON.stringify(file)}, ${loopLine.get(i - 1)});`); }
           i++; stmtStart = true; lastSig = '{'; continue;
         }
         if (v === '}') {
-          const kind = braceStack.pop();
+          const kind = bpop();
           if (closeAs.has(i)) { emit(t, closeAs.get(i)); i++; lastSig = ')'; continue; }
           if (kind === 'init') { emit(t, ']'); i++; lastSig = ']'; continue; }
           emit(t, '}'); i++; stmtStart = true; lastSig = '}';
@@ -1103,8 +1209,8 @@ const Compiler = (() => {
 
   // ------------------------------------------------------------ compile all
   // files: [{name, content}] ; returns {code, diags, lineMap, info}
-  function compile(files, api) {
-    const ctx = { diags: [], declared: new Set(), used: [], varTypes: {}, funcs: {}, protos: new Set(), userTypes: new Set(), enumTypes: new Set() };
+  function compile(files, api, opts = {}) {
+    const ctx = { trace: !!opts.trace, diags: [], declared: new Set(), used: [], varTypes: {}, funcs: {}, protos: new Set(), userTypes: new Set(), enumTypes: new Set() };
     const order = files.slice().sort((a, b) => rank(a.name) - rank(b.name));
     function rank(n) { if (/\.h(pp)?$/.test(n)) return 0; if (/config/i.test(n)) return 1; if (/main\.c/i.test(n)) return 3; return 2; }
     // pre-scan for enum / user type names so declarations work across files
@@ -1142,7 +1248,7 @@ const Compiler = (() => {
       ctx.diags.push({ file: u.tok.file, line: u.tok.line, col: u.tok.col, sev: 'error', msg: `use of undeclared identifier '${u.name}'${HINTS[u.name] ? ` — ${HINTS[u.name]}` : s ? `; did you mean '${s}'?` : ''}` });
     }
     // prototypes with no definition that are used are handled above
-    return { code, diags: dedupe(ctx.diags), lineMap, funcs: ctx.funcs, varTypes: ctx.varTypes, declared: ctx.declared };
+    return { code, diags: dedupe(ctx.diags), lineMap, funcs: ctx.funcs, varTypes: ctx.varTypes, declared: ctx.declared, traceGlobals: ctx.traceGlobals || [] };
   }
   function dedupe(ds) {
     const seen = new Set(); const out = [];
@@ -1216,7 +1322,7 @@ const pinItem = (lo, hi) => ({ kind: 'pin', lo, hi });
 const cupItem = (clearUp) => ({ kind: 'cup', clearUp });
 const itemR = (it) => it.lying !== undefined ? 55 : it.kind === 'cup' ? CUP_R : PIN_R;
 function makeStack(x, y, items) { const st = { x, y, items }; st.r = Math.max(...items.map(itemR)); return st; }
-function buildField() {
+function buildOverride() {
   const G = (x, y, kind, color) => Object.assign({ x, y, kind, color, stack: [] }, GOAL_SPEC[kind]);
   const goals = [
     G(0, 0, 'tall', 'neutral'),
@@ -1253,10 +1359,17 @@ function buildField() {
       elements.push(makeStack(cx + dx * 117, cy + dy * 117, [it]));
     }
   }
-  // Empty practice field: no goals or game elements (perimeter, Toggles and Loaders stay)
-  if (SIM.emptyField) return { goals: [], toggles, loaders, elements: [] };
   return { goals, toggles, loaders, elements };
 }
+// ---------------------------------------------------------- fields you can pick
+// Each field builds the goals, Toggles, Loaders and game pieces the robot plays on.
+// To add a field (a past season's game, a skills layout...): add an entry here with its own build(),
+// plus its 3D model and scoring when the game differs from Override.
+const FIELDS = [
+  { id: 'override', name: 'Override (2026–27)', short: 'Override', sub: 'This season\'s game: Goals, Pins, Cups, Toggles and Loaders', build: buildOverride },
+  { id: 'empty', name: 'Empty practice field', short: 'Empty field', sub: 'Just the walls, Toggles and Loaders: for testing drive and turn code', build: () => { const f = buildOverride(); return { goals: [], toggles: f.toggles, loaders: f.loaders, elements: [] }; } },
+];
+function buildField() { return (FIELDS.find(f => f.id === SIM.fieldId) || FIELDS[0]).build(); }
 // Quadrant of a point: the four triangles split by the diagonals; each has one wall Toggle
 function quadrantOf(x, y) { if (Math.abs(x) < 1 && Math.abs(y) < 1) return null; return Math.abs(y) >= Math.abs(x) ? (y > 0 ? 'N' : 'S') : (x > 0 ? 'E' : 'W'); }
 // The Autonomous Line runs corner to corner from top-left to bottom-right: red's side is x + y < 0
@@ -1264,10 +1377,10 @@ const SIDE_QUADS = { red: ['W', 'S'], blue: ['N', 'E'] };
 
 // ================================================================= the sim
 const SIM = {
-  t: 0, speed: 1, paused: false, realistic: false, running: false, emptyField: false,
+  t: 0, speed: 1, paused: false, realistic: false, running: false, fieldId: 'override',
   preset: ROBOT_PRESETS[1], start: START_POSITIONS[0],
   robot: null, field: null, motors: {}, adi: {}, waiters: [],
-  prog: null, runId: 0, hooks: {}, trail: [], graph: [],
+  prog: null, runId: 0, hooks: {}, trail: [], graph: [], trace: null,
   match: { mode: 'free', length: 0, startT: null, phase: 'idle' },
   input: { axes: [0, 0, 0, 0], buttons: {}, prevButtons: {} },
   brainTouch: { pressing: false, x: 0, y: 0 },
@@ -1289,10 +1402,28 @@ function resetWorld() {
   SIM.match.phase = 'idle'; SIM.match.startT = null;
   SIM.input.prevButtons = {};
 }
+// Realistic-physics errors for this run. A robot with measured values (robot settings -> Measured on the real robot)
+// uses them exactly; anything not measured is picked at random from a typical range each run.
+// The ranges are estimates, to be replaced by measurements from real robots.
+const REAL_RANGES = { scrub: [3, 10], imuScale: [-1, 1], drift: [0.1, 0.5], sideDiff: [0, 4] };
+function realPhys() {
+  if (SIM._phys) return SIM._phys;
+  const m = (SIM.preset && SIM.preset.measured) || {}, rnd = ([a, b]) => a + Math.random() * (b - a), has = (k) => m[k] != null && m[k] !== '' && Number.isFinite(+m[k]);
+  if (!SIM.realistic) return (SIM._phys = { scrub: 0, imuScale: 0, drift: 0, sideDiff: 0, slowSide: 'R', measured: [] });
+  const sign = Math.random() < 0.5 ? -1 : 1;
+  SIM._phys = {
+    scrub: has('scrub') ? +m.scrub : rnd(REAL_RANGES.scrub),                 // % less turn than the wheels predict
+    imuScale: has('imuScale') ? +m.imuScale : rnd(REAL_RANGES.imuScale),     // % the inertial over-reads (negative = under)
+    drift: has('drift') ? +m.drift : sign * rnd(REAL_RANGES.drift),          // degrees per minute, + = clockwise
+    sideDiff: has('sideDiff') ? Math.abs(+m.sideDiff) : rnd(REAL_RANGES.sideDiff),  // % one drive side is slower than the other
+    slowSide: has('sideDiff') ? (+m.sideDiff < 0 ? 'L' : 'R') : (Math.random() < 0.5 ? 'L' : 'R'),
+    measured: ['scrub', 'imuScale', 'drift', 'sideDiff'].filter(has),
+  };
+  return SIM._phys;
+}
 function phys(port) {
   if (!SIM.motors[port]) {
     SIM.motors[port] = { port, side: null, role: null, vel: 0, pos: 0, maxRpm: 200, cmd: { type: 'stop', mode: 'coast' }, eff: 1, temp: 25 + Math.random() * 3, done: true, declaredRpm: null };
-    if (SIM.realistic) SIM.motors[port].eff = 0.93 + Math.random() * 0.07;
     applyRole(SIM.motors[port]);
   }
   return SIM.motors[port];
@@ -1473,6 +1604,7 @@ function stepMotors(dt) {
     tgt /= arr.length; tau = tau / arr.length + (p.inertia != null ? p.inertia : 0.01 * (p.weight || 12)) * (braking ? 0.35 : 1);
     // a side needs every motor to push: missing motors = less power
     const expected = p.motorsPerSide; tgt *= Math.min(1, arr.length / expected) * 0.97;
+    if (SIM.realistic) { const ph = realPhys(); if (ph.slowSide === s) tgt *= 1 - ph.sideDiff / 100; }
     const key = s === 'L' ? 'sideRpmL' : 'sideRpmR';
     const a = 1 - Math.exp(-dt / tau);
     r[key] += (tgt - r[key]) * a;
@@ -1515,7 +1647,7 @@ function stepRobot(dt) {
   const wheelCirc = Math.PI * p.wheelDiam * IN;
   const vl = r.sideRpmL * p.extRatio / 60 * wheelCirc, vr = r.sideRpmR * p.extRatio / 60 * wheelCirc;
   const track = p.trackWidth * IN;
-  const scrub = SIM.realistic ? 0.93 : 1;
+  const scrub = SIM.realistic ? 1 - realPhys().scrub / 100 : 1;
   const v = (vl + vr) / 2;
   const w = (vl - vr) / track * 180 / Math.PI * scrub; // deg/s clockwise
   const ox = r.x, oy = r.y;
@@ -1777,7 +1909,7 @@ function autonWinPoint(alliance, strict) {
 }
 
 // --------------------------------------------------------------- sensors
-function inertialState() { if (!SIM._imu) SIM._imu = { offset: SIM.robot ? SIM.robot.hCont : 0, hOff: 0, calUntil: -1, drift: 0, scale: SIM.realistic ? 1.006 : 1 }; return SIM._imu; }
+function inertialState() { if (!SIM._imu) SIM._imu = { offset: SIM.robot ? SIM.robot.hCont : 0, hOff: 0, calUntil: -1, drift: 0, scale: SIM.realistic ? 1 + realPhys().imuScale / 100 : 1 }; return SIM._imu; }
 function imuRotation() { const s = inertialState(); if (SIM.t < s.calUntil) return 0; return (SIM.robot.hCont - s.offset) * s.scale + s.drift; }
 function imuHeading() { const s = inertialState(); if (SIM.t < s.calUntil) return 0; return (((imuRotation() + s.hOff) % 360) + 360) % 360; }
 function imuSetHeading(v) { const s = inertialState(); s.hOff += v - imuHeading(); }
@@ -1786,7 +1918,7 @@ function imuCalibrate() { const s = inertialState(); s.calUntil = SIM.t + 2000; 
 function imuUpdate(dt) {
   const s = inertialState();
   if (SIM._imuCalPending && SIM.t >= s.calUntil) { SIM._imuCalPending = false; s.offset = SIM.robot.hCont; s.drift = 0; s.hOff = 0; }
-  if (SIM.realistic && SIM.t >= s.calUntil) s.drift += dt * 0.004 * (s.driftSign || (s.driftSign = Math.random() < 0.5 ? -1 : 1));
+  if (SIM.realistic && SIM.t >= s.calUntil) s.drift += dt * realPhys().drift / 60;
 }
 const MOUNT = { front: [0, 1, 0], back: [0, -1, 180], left: [-1, 0, -90], right: [1, 0, 90] };
 function raycast(r, maxDist = 2000, mount = (SIM.preset && SIM.preset.distanceMount) || 'front') {
@@ -2559,6 +2691,18 @@ function makeRuntime(io) {
     printf: (...a) => { io.print(sprintf(...a)); return 0; },
     __cout: (...a) => { io.print(a.map(v => typeof v === 'number' ? String(Number(v.toPrecision(6))) : typeof v === 'boolean' ? (v ? '1' : '0') : String(v)).join('')); },
     __loop: io.loop, __reg,
+    // Visualize it: every traced statement reports its file, line, function and visible variables
+    __L: (file, line, fn, vars) => {
+      const T = SIM.trace; if (!T) return;
+      const key = file + ':' + line;
+      T.file = file; T.line = line; T.fn = fn; T.vars = vars; T.seq++;
+      T.hits[key] = (T.hits[key] || 0) + 1; T.lastHit[key] = performance.now();
+      if (T.stepping && SIM.prog && !SIM.prog.stopped) {
+        SIM.paused = true; T.waiting = true;
+        return new Promise(res => { T.waiters.push(res); T.onPause && T.onPause(); }).then(() => { if (!SIM.prog || SIM.prog.stopped) throw new StopSignal(); });
+      }
+    },
+    __LL: (file, line) => { const T = SIM.trace; if (!T) return; const key = file + ':' + line; T.hits[key] = (T.hits[key] || 0) + 1; T.lastHit[key] = performance.now(); },
     __int: (v) => typeof v === 'number' ? Math.trunc(v) : v,
     __arr: (...dims) => { const mk = (d) => d >= dims.length - 1 ? Array(dims[d] | 0).fill(0) : Array.from({ length: dims[d] | 0 }, () => mk(d + 1)); return mk(0); },
     to_string: (v) => typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(6)) : String(v),
@@ -2623,7 +2767,8 @@ function apiDescriptor() {
   if (!String.prototype.length_) { Object.defineProperty(String.prototype, 'size', { value: function () { return this.length; }, configurable: true, writable: true }); Object.defineProperty(String.prototype, 'c_str', { value: function () { return String(this); }, configurable: true, writable: true }); }
 })();
 
-if (typeof module !== 'undefined') module.exports = { wiringReport, assignRoles, ROBOT_DEFAULTS, autonWinPoint, inMidfield, launchNamedTask, taskKilled, SIM, makeRuntime, apiDescriptor, resetWorld, simStep, ROBOT_PRESETS, START_POSITIONS, PORTS, StopSignal, computeScore, FIELD_HALF, IN, sprintf };
+Object.defineProperty(SIM, 'emptyField', { get() { return SIM.fieldId === 'empty'; }, set(v) { SIM.fieldId = v ? 'empty' : 'override'; } });
+if (typeof module !== 'undefined') module.exports = { FIELDS, wiringReport, assignRoles, ROBOT_DEFAULTS, autonWinPoint, inMidfield, launchNamedTask, taskKilled, SIM, makeRuntime, apiDescriptor, resetWorld, simStep, ROBOT_PRESETS, START_POSITIONS, PORTS, StopSignal, computeScore, FIELD_HALF, IN, sprintf };
 SIM._raycast = () => raycast(SIM.robot);
 
 // ============================================================================
@@ -2806,6 +2951,168 @@ int main() {
   // Write your code here!
   Brain.Screen.print("Hello V5!");
 
+}
+` },
+      { name: 'src/robot-config.cpp', content: vexConfig(p) },
+      { name: 'include/robot-config.h', content: vexConfigH(p) },
+      { name: 'include/vex.h', content: VEX_H },
+    ];
+  }
+
+
+  // ----------------------------------------------------- Calibration tests
+  function calibrationProject(p) {
+    return [
+      { name: 'src/main.cpp', content: `/*----------------------------------------------------------------------------*/
+/*                                                                            */
+/*    Module:       main.cpp                                                  */
+/*    Description:  Calibration tests: run the SAME program on the real       */
+/*                  robot and in the simulator, then compare the numbers.     */
+/*                                                                            */
+/*----------------------------------------------------------------------------*/
+//
+// Pick a test with TEST below, download/run, and copy what it prints.
+// On the real robot the numbers show on the Brain screen and in the terminal.
+// Put the real robot's numbers in the simulator: Robot -> Edit robots ->
+// "Measured on the real robot" (turn on Match -> Realistic physics to use them).
+//
+//   1  Wheel scrub          point turn on the wheels' encoders, compare with the inertial
+//                           (do test 2 first and put its result in INERTIAL_SCALE)
+//   2  Inertial scale       about 10 turns by the inertial, then measure how far past the start line it is
+//   3  Inertial drift       robot sits still for 60 s
+//   4  Side speed difference  full speed forward for 1 s, left side vs right side
+//   5  Speed-up and coast   time to reach top speed, and how long it rolls after a coast stop
+//
+// Fill in your robot's measurements first.
+
+#include "vex.h"
+
+using namespace vex;
+
+const int    TEST        = 1;
+const double WHEEL_DIAM  = ${p.wheelDiam};     // inches
+const double GEAR_RATIO  = ${p.extRatio};     // wheel turns per motor turn
+const double TRACK_WIDTH = ${p.trackWidth};    // inches, centre of left wheels to centre of right wheels
+const double INERTIAL_SCALE = 0;   // % from test 2 (+ = the inertial reads high)
+
+void show(const char *label, double value) {
+  Brain.Screen.newLine();
+  Brain.Screen.print("%s %.2f", label, value);
+  printf("%s %.2f\\n", label, value);
+}
+
+void calibrateInertial() {
+  DrivetrainInertial.calibrate();
+  while (DrivetrainInertial.isCalibrating()) wait(20, msec);
+  DrivetrainInertial.resetRotation();
+}
+
+// 1: turn in place for a set number of encoder degrees, then compare the turn the
+//    wheels predict with the turn the inertial measured. Scrub % = how much less it turned.
+void testScrub() {
+  calibrateInertial();
+  LeftDriveSmart.resetPosition(); RightDriveSmart.resetPosition();
+  double target = 1500;   // encoder degrees per side
+  double error = target;
+  while (fabs(error) > 5) {
+    error = target - (LeftDriveSmart.position(degrees) - RightDriveSmart.position(degrees)) / 2;
+    LeftDriveSmart.spin(forward, 30, percent);
+    RightDriveSmart.spin(reverse, 30, percent);
+    wait(10, msec);
+  }
+  LeftDriveSmart.stop(brake); RightDriveSmart.stop(brake);
+  wait(500, msec);
+  double wheelTravel = (LeftDriveSmart.position(degrees) - RightDriveSmart.position(degrees)) / 2 / 360 * 3.14159265 * WHEEL_DIAM * GEAR_RATIO;
+  double predicted = wheelTravel * 2 / TRACK_WIDTH * 180 / 3.14159265;
+  double measured = DrivetrainInertial.rotation(degrees) / (1 + INERTIAL_SCALE / 100);
+  show("Wheels predict (deg):", predicted);
+  show("Inertial measured (deg):", measured);
+  show("Wheel scrub (%):", (1 - measured / predicted) * 100);
+}
+
+// 2: turn about 10 full turns by the inertial, let it settle, and read the inertial.
+//    Then look at the robot: X = how many degrees it is PAST its start line
+//    (negative if it is short). The real turn was 3600 + X degrees, and
+//    scale error % = (reading - (3600 + X)) / (3600 + X) * 100.
+void testInertialScale() {
+  calibrateInertial();
+  double error = 3600;
+  while (fabs(error) > 2) {
+    error = 3600 - DrivetrainInertial.rotation(degrees);
+    double power = fmax(6, fmin(35, error * 0.25));
+    LeftDriveSmart.spin(forward, power, percent);
+    RightDriveSmart.spin(reverse, power, percent);
+    wait(10, msec);
+  }
+  LeftDriveSmart.stop(brake); RightDriveSmart.stop(brake);
+  wait(1000, msec);
+  show("Inertial reading (deg):", DrivetrainInertial.rotation(degrees));
+  Brain.Screen.newLine();
+  Brain.Screen.print("Measure X: degrees PAST the start line.");
+  printf("Measure X = degrees PAST the start line (negative if short).\\n");
+  printf("Scale error %% = (reading - (3600 + X)) / (3600 + X) * 100\\n");
+}
+
+// 3: sit still for 60 seconds and see how far the heading wanders.
+void testDrift() {
+  calibrateInertial();
+  double start = DrivetrainInertial.rotation(degrees);
+  for (int s = 1; s <= 60; s++) {
+    wait(1000, msec);
+    Brain.Screen.clearLine();
+    Brain.Screen.print("Still... %d s", s);
+  }
+  show("Drift (deg/min, + = clockwise):", DrivetrainInertial.rotation(degrees) - start);
+}
+
+// 4: full speed forward for 1 second (give it 6 feet of room). Matched motors give equal sides.
+void testMotorSpread() {
+  LeftDriveSmart.spin(forward, 100, percent);
+  RightDriveSmart.spin(forward, 100, percent);
+  wait(1000, msec);
+  double l = fabs(LeftDriveSmart.velocity(rpm)), r = fabs(RightDriveSmart.velocity(rpm));
+  LeftDriveSmart.stop(brake); RightDriveSmart.stop(brake);
+  show("Left side (rpm):", l);
+  show("Right side (rpm):", r);
+  show("Left/right difference (%, + = right slower):", (l - r) / fmax(l, r) * 100);
+}
+
+// 5: how quickly the drive speeds up, and how long it rolls after a coast stop.
+//    Not a setting yet: compare the real and simulated numbers.
+void testResponse() {
+  LeftDriveSmart.spin(forward, 100, percent);
+  RightDriveSmart.spin(forward, 100, percent);
+  // first run: find top speed
+  timer clock;
+  double top = 0;
+  while (clock.time(msec) < 800) { top = fmax(top, fabs(LeftDriveSmart.velocity(rpm))); wait(5, msec); }
+  // time to 90% of top speed, measured on a second run
+  LeftDriveSmart.stop(brake); RightDriveSmart.stop(brake);
+  wait(1000, msec);
+  clock.reset();
+  LeftDriveSmart.spin(reverse, 100, percent);
+  RightDriveSmart.spin(reverse, 100, percent);
+  while (fabs(LeftDriveSmart.velocity(rpm)) < 0.9 * top && clock.time(msec) < 2000) wait(5, msec);
+  show("Time to 90% speed (ms):", clock.time(msec));
+  wait(500, msec);
+  LeftDriveSmart.resetPosition();
+  clock.reset();
+  LeftDriveSmart.stop(coast); RightDriveSmart.stop(coast);
+  while (fabs(LeftDriveSmart.velocity(rpm)) > 2 && clock.time(msec) < 3000) wait(5, msec);
+  show("Coast to a stop (ms):", clock.time(msec));
+  show("Coast distance (in):", fabs(LeftDriveSmart.position(degrees)) / 360 * 3.14159265 * WHEEL_DIAM * GEAR_RATIO);
+}
+
+int main() {
+  // Initializing Robot Configuration. DO NOT REMOVE!
+  vexcodeInit();
+  Brain.Screen.print("Calibration test %d", TEST);
+  printf("Calibration test %d\\n", TEST);
+  if (TEST == 1) testScrub();
+  if (TEST == 2) testInertialScale();
+  if (TEST == 3) testDrift();
+  if (TEST == 4) testMotorSpread();
+  if (TEST == 5) testResponse();
 }
 ` },
       { name: 'src/robot-config.cpp', content: vexConfig(p) },
@@ -3870,6 +4177,7 @@ void opcontrol() {
     { id: 'competition', name: 'V5 Competition Template (VEXcode)', style: 'vexcode', make: competitionBlank, desc: 'pre_auton / autonomous / usercontrol, no devices declared yet.' },
     { id: 'jar', name: 'JAR-Template', style: 'jar', make: jarBlank, desc: 'The JAR-Template layout: fill in your motors, ports and measurements in the Drive chassis(...) constructor.' },
     { id: 'pros', name: 'PROS Template', style: 'pros', make: prosBlank, desc: 'PROS 4 layout: initialize / autonomous / opcontrol with the LLEMU screen, no devices declared yet.' },
+    { id: 'calibration', name: 'Calibration tests (VEXcode)', style: 'vexcode', make: (p) => calibrationProject(p), desc: 'The same 5 tests on the real robot and in the sim: wheel scrub, inertial scale, inertial drift, motor speed spread, speed-up and coast. Enter the real numbers in Robot → Edit robots.' },
     { id: 'ex-competition', example: true, name: 'Example: Override auton (VEXcode)', style: 'vexcode', make: (p) => competitionProject(p), desc: 'Complete competition program for the chosen robot: error-based PD drive and turn, scores the preload and sets a Toggle (15 points).' },
     { id: 'ex-jar', example: true, name: 'Example: Override auton (JAR-Template)', style: 'jar', make: (p) => jarProject(p), desc: 'JAR-Template fully configured for the chosen robot with an Override auton plus the JAR test autons.' },
     { id: 'ex-pros', example: true, name: 'Example: Override auton (PROS)', style: 'pros', make: (p) => prosProject(p), desc: 'PROS program fully configured for the chosen robot with an Override auton and arcade driver control.' },
@@ -4060,7 +4368,7 @@ const double GEAR_RATIO = ${p.extRatio};       // wheel turns per motor turn
         const buf = []; i++;
         while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
         i++;
-        html += `<pre class="lcode">${hl(buf.join('\n'))}</pre>`; continue;
+        html += `<pre class="lcode">${hl(buf.join('\n'))}</pre><a href="#" class="vizLink" data-vizlink>▶ Visualize it: watch these lines run</a>`; continue;
       }
       if (/^<svg/.test(l)) {
         const buf = [];
@@ -4928,7 +5236,10 @@ const RobotModels = (() => {
   let built = null;         // {fn, compile, files}
   let dirtySinceBuild = true;
   const savePrefs = () => save(LS.prefs, prefs);
-  SIM.emptyField = !!prefs.emptyField;
+  if (prefs.emptyField && !prefs.field) prefs.field = 'empty';     // older saved setting
+  delete prefs.emptyField;
+  if (!FIELDS.some(f => f.id === prefs.field)) prefs.field = 'override';
+  SIM.fieldId = prefs.field;
   // ---- theme: dark (default), light, or follow the computer's setting
   const sysLight = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
   function themeIsLight() { return prefs.theme === 'light' || (prefs.theme === 'system' && sysLight && sysLight.matches); }
@@ -4993,8 +5304,8 @@ const RobotModels = (() => {
     renderProjSel(); built = null; dirtySinceBuild = true;
     renderDocs();
     log('info', `Opened project "${p.name}" (${Templates.LIST.find(t => t.id === p.template)?.name || p.template})`);
-    if (prefs.emptyField && prefs.emptyFieldFromLesson && !(p.lesson && (Lessons.LIST.find(l => l.id === p.lesson) || {}).cat === 'auton')) {
-      setTimeout(() => setEmptyField(false), 0);     // the empty field was only for the lesson
+    if (prefs.field === 'empty' && prefs.fieldFromLesson && !(p.lesson && (Lessons.LIST.find(l => l.id === p.lesson) || {}).cat === 'auton')) {
+      setTimeout(() => setField('override'), 0);     // the empty field was only for the lesson
     }
     setTimeout(() => runLint(), 50);
   }
@@ -5055,6 +5366,7 @@ const RobotModels = (() => {
   }
   function gotoLine(file, line, col = 0) { if (file !== activeFile) switchFile(file); editor.setCursor({ line: line - 1, ch: col }); editor.scrollIntoView({ line: line - 1, ch: 0 }, 80); editor.focus(); }
 
+  const studentBody = (code) => `const {${RT_NAMES.join(',')}} = __rt; return (async function __student(){\n${code}\nreturn { main: typeof main === 'function' ? main : null, autonomous: typeof autonomous === 'function' ? autonomous : null, usercontrol: typeof usercontrol === 'function' ? usercontrol : null, opcontrol: typeof opcontrol === 'function' ? opcontrol : null, initialize: typeof initialize === 'function' ? initialize : null, competition_initialize: typeof competition_initialize === 'function' ? competition_initialize : null, pre_auton: typeof pre_auton === 'function' ? pre_auton : null };\n})();\n//# sourceURL=student.cpp`;
   function build({ quiet = false } = {}) {
     const t0 = performance.now();
     const p = currentProject();
@@ -5065,7 +5377,7 @@ const RobotModels = (() => {
     for (const d of c.diags) log(d.sev, `${d.file}:${d.line}:${d.col + 1}: ${d.sev}: ${d.msg}`, () => gotoLine(d.file, d.line, d.col));
     let fn = null;
     if (!errs.length) {
-      const body = `const {${RT_NAMES.join(',')}} = __rt; return (async function __student(){\n${c.code}\nreturn { main: typeof main === 'function' ? main : null, autonomous: typeof autonomous === 'function' ? autonomous : null, usercontrol: typeof usercontrol === 'function' ? usercontrol : null, opcontrol: typeof opcontrol === 'function' ? opcontrol : null, initialize: typeof initialize === 'function' ? initialize : null, competition_initialize: typeof competition_initialize === 'function' ? competition_initialize : null, pre_auton: typeof pre_auton === 'function' ? pre_auton : null };\n})();\n//# sourceURL=student.cpp`;
+      const body = studentBody(c.code);
       if (window.acorn) {
         try { acorn.parse(`(async function(__rt){${body}\n})`, { ecmaVersion: 'latest' }); }
         catch (e) {
@@ -5172,13 +5484,14 @@ const RobotModels = (() => {
   };
 
   function resetSim() {
-    resetWorld(); SIM._imu = null; SIM._btnCbs = []; SIM._lcdBtn = []; SIM.curTask = null; SIM.waiters = [];
+    resetWorld(); SIM._phys = null; SIM._imu = null; SIM._btnCbs = []; SIM._lcdBtn = []; SIM.curTask = null; SIM.waiters = [];
     SIM.brainTouch = { pressing: false, x: 0, y: 0 };
     brainCtx.fillStyle = '#000'; brainCtx.fillRect(0, 0, 480, 240);
     SIM.hooks.ctrlScreen('clear');
   }
 
   async function doRun() {
+    if (viz.open) closeViz(false);
     persist();
     if (SIM.prog && !SIM.prog.stopped) endProgram('Restarted', true);
     const b = (!built || dirtySinceBuild) ? build() : (showBottom('output'), built);
@@ -5210,6 +5523,10 @@ const RobotModels = (() => {
     const mode = prefs.mode;
     SIM.match = { mode, plan: MODES[mode], phase: 'pre', startT: null, length: 0, task: null, endedAt: null };
     conSys(`▶ Program started · ${$('#modeSel').selectedOptions[0].textContent} · ${SIM.preset.name}`, 'sys');
+    if (SIM.realistic) {
+      const ph = realPhys(), tag = (k) => ph.measured.includes(k) ? ' (measured)' : '';
+      conSys(`Realistic physics this run: wheel scrub ${ph.scrub.toFixed(1)}%${tag('scrub')} · inertial scale ${ph.imuScale >= 0 ? '+' : ''}${ph.imuScale.toFixed(2)}%${tag('imuScale')} · drift ${ph.drift >= 0 ? '+' : ''}${ph.drift.toFixed(2)}°/min${tag('drift')} · ${ph.slowSide === 'L' ? 'left' : 'right'} side ${ph.sideDiff.toFixed(1)}% slower${tag('sideDiff')}`, 'sys');
+    }
     log('info', `Running… (${$('#modeSel').selectedOptions[0].textContent})`);
     const rt = makeRuntime(io);
     SIM.running = true; SIM.paused = false; anchorClock(); pump();
@@ -6141,6 +6458,11 @@ const RobotModels = (() => {
         <div class="rrow"><label>Holds at most</label><span class="note">1 Pin + 1 Cup in total (rule SG6)</span></div>
         <div class="note" style="grid-column:1/3">A mechanism only takes a Pin or Cup that is inside its opening and touching that side of the robot: the intake while it spins in, the claw as it closes. Spinning the intake out or opening the claw puts down what that mechanism holds, onto a Goal if one is right there.</div>
       </fieldset>
+      <fieldset><legend>Measured on the real robot</legend>
+        <div class="note" style="grid-column:1/3">Used when Realistic physics is on. Leave a box empty and each run picks a random value in a typical range instead. Measure with the Calibration tests program (File → New project → Calibration tests).</div>
+        ${[['scrub', 'Wheel scrub (% less turn)', 0, 30, 0.1], ['imuScale', 'Inertial scale error (% , + = reads high)', -5, 5, 0.01], ['drift', 'Inertial drift (°/min, + = clockwise)', -10, 10, 0.01], ['sideDiff', 'Left/right speed difference (%, + = right slower)', -20, 20, 0.1]].map(([k, l, mn, mx, st]) =>
+          `<div class="rrow"><label>${l}</label><input type="number" data-k="meas_${k}" value="${(p.measured || {})[k] ?? ''}" placeholder="random" step="${st}" min="${mn}" max="${mx}" ${ro}></div>`).join('')}
+      </fieldset>
       <fieldset><legend>Reaching the Toggles</legend>
         ${p.edgeHeights ? `<div class="rrow"><label>Height at each side (from the model)</label><span class="note">front ${p.edgeHeights.front}" · back ${p.edgeHeights.back}" · left ${p.edgeHeights.left}" · right ${p.edgeHeights.right}"</span></div>`
           : `<div class="rrow"><label>Robot height (in)</label>${num('height', p.height || 14, 0.25, 4, 24)}</div>`}
@@ -6163,6 +6485,11 @@ const RobotModels = (() => {
     $$('#robotForm [data-k]').forEach(el => el.addEventListener(el.type === 'text' ? 'input' : 'change', () => {
       if (p.builtIn) return;
       const k = el.dataset.k; let v = el.type === 'checkbox' ? el.checked : el.value;
+      if (k.startsWith('meas_')) {
+        const key = k.slice(5), raw = String(el.value).trim(); p.measured = p.measured || {};
+        if (raw === '' || !Number.isFinite(+raw)) delete p.measured[key]; else p.measured[key] = +raw;
+        saveCustomRobots(); if (SIM.preset.id === p.id) SIM.preset = p; return;
+      }
       if (el.type === 'number' || ['motorsPerSide', 'cartridge', 'wheelDiam', 'trackerDiam'].includes(k)) v = parseFloat(v);
       if (typeof v === 'number' && !isFinite(v)) return;
       if (k.startsWith('arm')) {
@@ -6532,14 +6859,20 @@ const RobotModels = (() => {
       { t: 'item', label: 'Build', kb: 'Ctrl+B', action: doBuild },
       { t: 'item', label: SIM.running ? 'Restart' : 'Run', kb: 'Ctrl+Enter', action: doRun },
       { t: 'item', label: SIM.paused ? 'Resume' : 'Pause', kb: 'P', disabled: !SIM.running, action: togglePause },
+      { t: 'item', label: 'Visualize my code (watch it line by line)', action: () => openViz(null, null) },
       { t: 'item', label: 'Stop', kb: 'Esc', disabled: !(SIM.prog && !SIM.prog.stopped), action: () => endProgram('Stopped') },
       { t: 'item', label: 'Reset robot and field', action: () => $('#resetBtn').click() },
+    ],
+    field: () => [
+      { t: 'h', label: 'Play on' },
+      ...FIELDS.map(f => ({ t: 'radio', label: f.name, sub: f.sub, checked: prefs.field === f.id, action: () => setField(f.id) })),
+      { t: 'h', label: 'Coming later' },
+      { t: 'item', label: 'Past seasons\' fields', sub: 'Older games will be added here', disabled: true, action: () => { } },
     ],
     view: () => [
       { t: 'h', label: 'Field' },
       { t: 'radio', label: '2D (top-down)', checked: !prefs.view3d, action: () => set3D(false) },
       { t: 'radio', label: '3D', checked: !!prefs.view3d, action: () => set3D(true) },
-      { t: 'check', label: 'Empty practice field', sub: 'No goals or game elements, for testing drive code', checked: !!prefs.emptyField, action: () => setEmptyField(!prefs.emptyField) },
       { t: 'check', label: 'Full-screen field', kb: 'F', checked: document.body.classList.contains('fieldFocus'), action: () => setFieldFocus(!document.body.classList.contains('fieldFocus')) },
       { t: 'h', label: 'Theme' },
       ...[['dark', 'Dark'], ['light', 'Light'], ['system', 'Match my computer']].map(([v, l]) => ({ t: 'radio', label: l, checked: (prefs.theme || 'dark') === v, action: () => { prefs.theme = v; savePrefs(); applyTheme(); } })),
@@ -6598,7 +6931,7 @@ const RobotModels = (() => {
     const startName = st ? st.name.replace(' wall', '') : 'Custom start';
     const all = SIM.start && SIM.start.alliance === 'blue' ? '#3b82f6' : '#e5484d';
     $('#chipRobot').innerHTML = `<span class="dot" style="background:${all}"></span><b>${esc(SIM.preset.builtIn ? SIM.preset.name.split(' (')[0] : SIM.preset.name)}</b> · ${esc(startName)}`;
-    $('#chipMatch').innerHTML = `<b>${esc(MODE_SHORT[prefs.mode] || prefs.mode)}</b> · ${prefs.speed === '20' ? 'max speed' : prefs.speed + '×'}${prefs.realistic ? ' · realistic' : ''}${prefs.emptyField ? ' · empty field' : ''}`;
+    $('#chipMatch').innerHTML = `<b>${esc(MODE_SHORT[prefs.mode] || prefs.mode)}</b> · ${prefs.speed === '20' ? 'max speed' : prefs.speed + '×'}${prefs.realistic ? ' · realistic' : ''}${prefs.field !== 'override' ? ' · ' + esc(fieldInfo().short.toLowerCase()) : ''}`;
     const lp = currentProject(), les = lp && lp.lesson && Lessons.LIST.find(l => l.id === lp.lesson);
     $('#chipLesson').hidden = !les; $('#chipProj').hidden = !!les; if (les) { $('#chipLesson').textContent = '← Lesson ' + lessonLabel(les); $('#chipLesson').title = 'Back to the lesson: ' + les.title; }
     if (lp && lp.practice) $('#chipProj').textContent = 'Driver practice';
@@ -6626,12 +6959,21 @@ const RobotModels = (() => {
     e.preventDefault(); setFieldFocus(!document.body.classList.contains('fieldFocus'));
   });
 
-  // ------------------------------------------------------------ empty field
-  function setEmptyField(on, fromLesson = false) {
-    prefs.emptyField = on; prefs.emptyFieldFromLesson = on && fromLesson; savePrefs(); SIM.emptyField = on;
-    $('#emptyPill').hidden = !on;
+  // ------------------------------------------------------------ which field
+  const fieldInfo = (id = prefs.field) => FIELDS.find(f => f.id === id) || FIELDS[0];
+  function setField(id, fromLesson = false) {
+    if (!FIELDS.some(f => f.id === id)) id = 'override';
+    const changed = id !== prefs.field;
+    prefs.field = id; prefs.fieldFromLesson = id !== 'override' && fromLesson; savePrefs(); SIM.fieldId = id;
+    updateFieldPill();
     $('#resetBtn').click(); updateChips();
-    log('info', on ? 'Empty practice field: goals and game elements removed (View → Empty practice field to bring them back).' : 'Game elements are back on the field.');
+    if (changed) log('info', `Field: ${fieldInfo().name}. ${fieldInfo().sub}. (Field menu to change it.)`);
+  }
+  const setEmptyField = (on, fromLesson = false) => setField(on ? 'empty' : 'override', fromLesson);
+  function updateFieldPill() {
+    const f = fieldInfo(), pill = $('#emptyPill');
+    pill.hidden = f.id === 'override';
+    pill.textContent = f.name + ' ✕'; pill.title = 'Back to the ' + FIELDS[0].name + ' field';
   }
 
   // ------------------------------------------------------------ lessons
@@ -6686,15 +7028,18 @@ const RobotModels = (() => {
       tryBox.innerHTML = `<div class="row">
           <button class="btn run" id="ltryBtn">▶ ${proj ? 'Open my lesson project' : 'Try it: open as a project'}</button>
           ${proj ? '<button class="btn" id="lresetBtn">Start over</button>' : ''}
+          <button class="btn" id="lvizBtn">👁 Visualize it</button>
           <button class="btn" id="lcopyBtn">Copy the program</button>
         </div>
         <div class="note">Makes a ${esc(trackName(les.track))} project called <b>${esc(lessonLabel(les) + ' · ' + les.title)}</b> for the ${esc(SIM.preset.builtIn ? SIM.preset.name.split(' (')[0] : SIM.preset.name)}${isAuton ? ' and switches to the empty practice field' : ''}. It's yours to change; this page stays here (Learn button, top left).</div>
         <details><summary>Show the whole program</summary><pre class="lcode">${Lessons.hl(Lessons.program(les, SIM.preset))}</pre></details>`;
       $('#ltryBtn').onclick = () => tryLesson(les, false);
+      $('#lvizBtn').onclick = () => visualizeLesson(les, null);
       if (proj) $('#lresetBtn').onclick = () => tryLesson(les, true);
       $('#lcopyBtn').onclick = () => showCopy('Lesson program', `The whole ${les.track === 'jar' ? 'main.cpp' : 'program'} for this lesson, ready to paste into ${les.track === 'pros' ? 'your PROS project' : les.track === 'jar' ? 'a JAR-Template project' : 'VEXcode'}:`, Lessons.program(les, SIM.preset));
     }
     $$('#lmain [data-go]').forEach(b => b.onclick = () => showLesson(b.dataset.go));
+    $$('#lmain [data-vizlink]').forEach(a => a.onclick = (e) => { e.preventDefault(); const pre = a.previousElementSibling; visualizeLesson(les, pre ? pre.textContent : null); });
     $('#lscroll').scrollTop = 0;
   }
   async function tryLesson(les, fresh) {
@@ -6714,12 +7059,225 @@ const RobotModels = (() => {
     openProject(proj.id);
     const comp = /competition\s+Competition/.test(Lessons.program(les, SIM.preset));
     setSel('modeSel', les.run ? (les.run === 'driver' ? 'driver' : 'free') : (comp ? 'driver' : 'free'));
-    if (les.cat === 'auton' && !prefs.emptyField) setEmptyField(true, true);
+    if (les.cat === 'auton' && prefs.field !== 'empty') setField('empty', true);
     else $('#resetBtn').click();
     closeLearn(); updateChips();
     log('info', les.cat === 'driver'
       ? `Lesson ${lessonLabel(les)}: press ▶ Run, then drive with your controller (V5 controller plugged in with USB).`
       : `Lesson ${lessonLabel(les)}: press ▶ Run and watch the robot. The Sensors tab shows its position and heading.`);
+  }
+
+  // ------------------------------------------------------------ Visualize it
+  // Runs the program with every statement reporting its line and variables, slowed down, so students
+  // can watch which line is running, how often each line runs, and how the variables change
+  // while the robot moves on the field next to it.
+  const viz = { open: false, les: null, files: [], file: null, snippet: null, lineEls: [], hot: new Set(), curKey: '', hist: {}, prev: {}, flash: {}, changes: [], varKey: '', speed: 0.25, raf: 0, lastSeq: -1, lastSeqAt: 0, b: null };
+  async function visualizeLesson(les, snippet) {
+    await tryLesson(les, false);
+    openViz(les, snippet);
+  }
+  function vizBuild() {
+    persist();
+    const files = currentFiles();
+    let c; try { c = Compiler.compile(files, API, { trace: true }); } catch (e) { return null; }
+    if (c.diags.some(d => d.sev === 'error')) return null;
+    try { return { fn: new AsyncFunction('__rt', studentBody(c.code)), compile: c, files }; } catch (e) { return null; }
+  }
+  function openViz(les, snippet) {
+    const b = vizBuild();
+    if (!b) { doBuild(); conSys('Fix the errors in the Problems tab, then try Visualize it again.', 'err'); return; }
+    viz.open = true; viz.les = les; viz.files = b.files; viz.snippet = snippet; viz.b = b; viz.file = null;
+    $('#vizName').textContent = les ? lessonLabel(les) + ' · ' + les.title : currentProject().name;
+    $('#vizView').hidden = false;
+    setVizSpeed(viz.speed);
+    vizStart();
+    cancelAnimationFrame(viz.raf); viz.raf = requestAnimationFrame(vizFrame);
+  }
+  function vizRelease() { const T = SIM.trace; if (!T) return; const w = T.waiters.splice(0); T.waiting = false; w.forEach(r => r()); }
+  function vizStart() {
+    if (SIM.prog && !SIM.prog.stopped) endProgram('Restarted', true);
+    vizRelease();
+    SIM.trace = { file: null, line: 0, fn: null, vars: null, seq: 0, hits: {}, lastHit: {}, stepping: false, waiters: [], waiting: false, onPause: () => vizButtons() };
+    viz.hist = {}; viz.prev = {}; viz.flash = {}; viz.changes = []; viz.varKey = ''; viz.curKey = ''; viz.lastSeq = -1;
+    renderVizCode(null);
+    startProgram(viz.b);
+    SIM.speed = viz.speed; anchorClock();
+    vizButtons();
+  }
+  function closeViz(backToLesson) {
+    if (!viz.open) return;
+    viz.open = false; cancelAnimationFrame(viz.raf);
+    $('#vizView').hidden = true;
+    if (SIM.prog && !SIM.prog.stopped) endProgram('Stopped', true);
+    vizRelease(); SIM.trace = null; SIM.paused = false;
+    SIM.speed = +prefs.speed; anchorClock();
+    editor.refresh();
+    if (backToLesson && viz.les) openLearn(viz.les.id);
+  }
+  function setVizSpeed(sp) {
+    viz.speed = sp; if (viz.open) { SIM.speed = sp; anchorClock(); }
+    $$('#vizSpeed button').forEach(b => b.classList.toggle('on', +b.dataset.s === sp));
+  }
+  const vizDone = () => !SIM.prog || SIM.prog.stopped;
+  function vizButtons() {
+    const T = SIM.trace, done = vizDone();
+    $('#vizPlay').textContent = done ? '⟲ Run again' : (T && T.stepping ? '▶ Play' : '❚❚ Pause');
+    $('#vizStep').disabled = done;
+  }
+  function vizPlayPause() {
+    const T = SIM.trace;
+    if (vizDone() || !T) { vizStart(); return; }
+    if (T.stepping) { T.stepping = false; SIM.paused = false; anchorClock(); vizRelease(); }
+    else T.stepping = true;
+    vizButtons();
+  }
+  function vizStep() {
+    const T = SIM.trace; if (!T || vizDone()) return;
+    T.stepping = true;
+    if (T.waiting) { SIM.paused = false; anchorClock(); vizRelease(); }
+    vizButtons();
+  }
+  $('#vizPlay').onclick = vizPlayPause;
+  $('#vizStep').onclick = vizStep;
+  $('#vizRestart').onclick = () => { const b = vizBuild(); if (b) viz.b = b; viz.files = viz.b.files; vizStart(); };
+  $('#vizClose').onclick = () => closeViz(true);
+  $$('#vizSpeed button').forEach(b => b.onclick = () => setVizSpeed(+b.dataset.s));
+  document.addEventListener('keydown', (e) => {
+    if (!viz.open || e.target.closest('input, textarea, select, .CodeMirror')) return;
+    if (e.key === 'n' || e.key === 'N') { e.preventDefault(); vizStep(); }
+    else if (e.key === ' ') { e.preventDefault(); vizPlayPause(); }
+  });
+
+  // code, one row per line, with comments that span lines kept as comments
+  function hlLines(text) {
+    let inBlock = false;
+    return text.split('\n').map(l => {
+      if (inBlock) { const e = l.indexOf('*/'); if (e < 0) return `<span class="hl-c">${esc(l)}</span>`; inBlock = false; return `<span class="hl-c">${esc(l.slice(0, e + 2))}</span>` + Lessons.hl(l.slice(e + 2)); }
+      const b = l.indexOf('/*'), lc = l.indexOf('//');
+      if (b >= 0 && (lc < 0 || b < lc) && l.indexOf('*/', b + 2) < 0) { inBlock = true; return Lessons.hl(l.slice(0, b)) + `<span class="hl-c">${esc(l.slice(b))}</span>`; }
+      return Lessons.hl(l);
+    });
+  }
+  function renderVizCode(name) {
+    const f = viz.files.find(x => x.name === name) || viz.files.find(x => /main\.c/i.test(x.name)) || viz.files[0];
+    if (!f) return;
+    viz.file = f.name; viz.hot.clear(); viz.curKey = '';
+    const lines = f.content.split('\n'), html = hlLines(f.content);
+    let fs = -1, fe = -1;
+    if (viz.snippet && /main\.c/i.test(f.name)) {
+      const sn = viz.snippet.split('\n').map(x => x.trim()), first = sn.find(x => x && !x.startsWith('//'));
+      if (first) { fs = lines.findIndex(l => l.trim() === first); if (fs >= 0) fe = fs + sn.length - sn.indexOf(first) - 1; }
+    }
+    $('#vizFile').textContent = f.name;
+    $('#vizCode').innerHTML = html.map((h, i) => `<div class="vl${i >= fs && i <= fe && fs >= 0 ? ' focus' : ''}"><span class="ln">${i + 1}</span><span class="hc"></span><code>${h || ' '}</code></div>`).join('');
+    viz.lineEls = [...$('#vizCode').children];
+    const scrollTo = fs >= 0 ? fs : (lines.findIndex(l => /\b(int\s+main|void\s+autonomous|void\s+opcontrol|void\s+usercontrol)\s*\(/.test(l)));
+    if (scrollTo >= 0) requestAnimationFrame(() => { const el = viz.lineEls[scrollTo]; if (el) $('#vizCode').scrollTop = el.offsetTop - 40; });
+  }
+  const fmtVal = (v) => {
+    if (typeof v === 'number') return Number.isInteger(v) ? String(v) : (Math.abs(v) >= 1000 ? v.toFixed(0) : v.toFixed(2));
+    if (typeof v === 'boolean') return v ? 'true' : 'false';
+    if (typeof v === 'string') return JSON.stringify(v);
+    if (Array.isArray(v)) return '[' + v.slice(0, 6).map(fmtVal).join(', ') + (v.length > 6 ? ', …' : '') + ']';
+    if (v && typeof v === 'object') return v.constructor && v.constructor.name ? v.constructor.name : 'object';
+    return String(v);
+  };
+  function readVars() {
+    const T = SIM.trace, out = [];
+    if (!T || !T.vars) return out;
+    let list = []; try { list = T.vars(); } catch (e) { }
+    for (const [n, g, glob] of list) { let v; try { v = g(); } catch (e) { continue; } if (typeof v === 'function') continue; out.push({ n, v, glob: !!glob }); }
+    return out;
+  }
+  function spark(cv, pts) {
+    const dpr = window.devicePixelRatio || 1, w = 96, h = 22;
+    if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+    const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+    if (pts.length < 2) return;
+    let lo = Infinity, hi = -Infinity; for (const p of pts) { if (p.v < lo) lo = p.v; if (p.v > hi) hi = p.v; }
+    if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
+    const tN = pts[pts.length - 1].t, t0 = Math.max(pts[0].t, tN - 8000), span = Math.max(300, tN - t0);
+    if (lo < 0 && hi > 0) { const y0 = h - 2 - (0 - lo) / (hi - lo) * (h - 4); c.strokeStyle = 'rgba(128,128,128,.4)'; c.beginPath(); c.moveTo(0, y0); c.lineTo(w, y0); c.stroke(); }
+    c.strokeStyle = '#f5a524'; c.lineWidth = 1.5; c.beginPath();
+    pts.forEach((p, i) => { const x = Math.max(0, (p.t - t0) / span * w), y = h - 2 - (p.v - lo) / (hi - lo) * (h - 4); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.stroke();
+  }
+  function sideStats(ports) {
+    let v = 0, n = 0;
+    for (const port of ports || []) { const m = SIM.motors[port]; if (m) { v += m.vel / m.maxRpm; n++; } }
+    return n ? v / n * 100 : null;
+  }
+  function vbar(label, pct) {
+    if (pct == null) return '';
+    const w = Math.min(50, Math.abs(pct) / 2);
+    return `<div class="vbar"><span>${label}</span><span class="tr"><i class="${pct < 0 ? 'neg' : ''}" style="${pct < 0 ? `right:50%;left:auto;width:${w}%` : `width:${w}%`}"></i></span><span>${Math.round(pct)}%</span></div>`;
+  }
+  function vizFrame() {
+    if (!viz.open) return;
+    viz.raf = requestAnimationFrame(vizFrame);
+    const T = SIM.trace; if (!T) return;
+    const now = performance.now(), done = vizDone();
+    if (T.file && T.file !== viz.file && viz.files.some(f => f.name === T.file)) renderVizCode(T.file);
+    // line heat, hit counts and the current line
+    const pre = viz.file + ':';
+    for (const key in T.lastHit) {
+      if (!key.startsWith(pre)) continue;
+      const n = +key.slice(pre.length), el = viz.lineEls[n - 1]; if (!el) continue;
+      const age = now - T.lastHit[key];
+      if (age < 900) { el.style.setProperty('--heat', (1 - age / 900).toFixed(2)); viz.hot.add(el); }
+      else if (viz.hot.has(el)) { el.style.setProperty('--heat', 0); viz.hot.delete(el); }
+      const hc = '×' + T.hits[key]; if (el.children[1].textContent !== hc) el.children[1].textContent = hc;
+    }
+    const curKey = T.file === viz.file ? T.file + ':' + T.line : '';
+    if (curKey !== viz.curKey) {
+      const old = viz.curKey && viz.lineEls[+viz.curKey.split(':').pop() - 1]; if (old) old.classList.remove('cur');
+      viz.curKey = curKey;
+      const el = curKey && viz.lineEls[T.line - 1];
+      if (el && !done) {
+        el.classList.add('cur');
+        const box = $('#vizCode'), top = el.offsetTop, bot = top + el.offsetHeight;
+        if (top < box.scrollTop + 20 || bot > box.scrollTop + box.clientHeight - 30) box.scrollTop = top - box.clientHeight / 3;
+      }
+    }
+    if (T.seq !== viz.lastSeq) { viz.lastSeq = T.seq; viz.lastSeqAt = now; }
+    // variables
+    const vars = readVars(), key = vars.map(x => x.n).join(',');
+    if (key !== viz.varKey) {
+      viz.varKey = key;
+      $('#vizVars').innerHTML = vars.length ? vars.map((x, i) => `<div class="vvar${x.glob ? ' g' : ''}" data-i="${i}"><span class="nm" title="${x.glob ? 'global variable' : 'variable in ' + esc(T.fn || '') + '()'}">${esc(x.n)}</span><span class="val"></span><canvas></canvas></div>`).join('')
+        : '<div class="vnone">No variables here yet. They appear as the code creates them.</div>';
+    }
+    const rows = $('#vizVars').children, chg = [];
+    vars.forEach((x, i) => {
+      const row = rows[i]; if (!row || !row.children[1]) return;
+      const txt = fmtVal(x.v), id = (x.glob ? 'g:' : (T.fn || '') + ':') + x.n;
+      if (row.children[1].textContent !== txt) {
+        if (viz.prev[id] !== undefined && viz.prev[id] !== txt) { viz.flash[id] = now; chg.push(`<b>${esc(x.n)}</b> ${esc(viz.prev[id])} → ${esc(txt)}`); }
+        row.children[1].textContent = txt;
+      }
+      viz.prev[id] = txt;
+      row.classList.toggle('flash', now - (viz.flash[id] || 0) < 250);
+      if (typeof x.v === 'number' && isFinite(x.v)) {
+        const h = viz.hist[id] || (viz.hist[id] = []), last = h[h.length - 1];
+        if (!last || SIM.t - last.t >= 20) { h.push({ t: SIM.t, v: x.v }); while (h.length && h[0].t < SIM.t - 8000) h.shift(); }
+        spark(row.children[2], h);
+      }
+    });
+    if (chg.length) viz.changes = chg;
+    // what is happening now
+    const where = T.fn ? `in <b>${esc(T.fn)}()</b>, line <b>${T.line}</b>` : (T.line ? `line <b>${T.line}</b>` : 'starting…');
+    let st;
+    if (done) st = `<span class="st done">■ Finished.</span> Press ⟲ Run again to watch it again, or change the speed first.`;
+    else if (T.waiting) st = `<span class="st pause">❚❚ Paused</span> ${where}: this line runs next. Press <b>⏭ Next line</b> (or N) to run it.`;
+    else if (T.stepping) st = `<span class="st pause">Running to the next line…</span> ${where}`;
+    else if (now - viz.lastSeqAt > 150 && T.line) st = `<span class="st run">● Waiting</span> ${where}: the code is waiting (for example in wait() or a motor move) while the robot keeps moving.`;
+    else st = `<span class="st run">● Running</span> ${where}`;
+    $('#vizNow').innerHTML = st + `<div class="chg">${viz.changes.length ? 'Last change: ' + viz.changes.slice(0, 4).join(' · ') : 'Changes to variables show here.'}</div>`;
+    // the robot
+    const r = SIM.robot, roles = SIM.roles || {};
+    $('#vizRobot').innerHTML = vbar('Left drive', sideStats(roles.L)) + vbar('Right drive', sideStats(roles.R) == null ? null : -sideStats(roles.R)) + vbar('Intake', sideStats(roles.intake)) +
+      `<div class="vkv">x <b>${(r.x / 25.4).toFixed(1)}"</b> · y <b>${(r.y / 25.4).toFixed(1)}"</b> · heading <b>${(((r.h % 360) + 360) % 360).toFixed(1)}°</b> · time <b>${(SIM.t / 1000).toFixed(2)} s</b></div>`;
+    vizButtons();
   }
   // ------------------------------------------------------------ driver practice
   function startPractice(style) {
@@ -6742,14 +7300,14 @@ const RobotModels = (() => {
     Object.assign(proj, { files, robot: SIM.preset.id, updated: Date.now() }); save(LS.projects, projects);
     openProject(proj.id);
     setSel('modeSel', 'driver');
-    if (prefs.emptyField) setEmptyField(false);
+    if (prefs.field === 'empty') setField('override');
     doRun().then(() => { $('#field').focus(); });
     showHint(style === 'tank' ? 'Driver practice (tank): left stick = left wheels · right stick = right wheels · R1/R2 intake · L1 clamp' : 'Driver practice: left stick drives · right stick turns · R1/R2 intake · L1 clamp');
     if (!activePad()) conSys('⚠ No controller connected: plug a V5 controller in with USB and press a button on it.', 'err');
   }
 
-  $('#emptyPill').hidden = !prefs.emptyField;
-  $('#emptyPill').onclick = () => setEmptyField(false);
+  updateFieldPill();
+  $('#emptyPill').onclick = () => setField('override');
   $('#learnBtn').onclick = (e) => { e.stopPropagation(); if ($('#learnView').hidden) openLearn(); else closeLearn(); };
   $('#chipLesson').onclick = () => { const p = currentProject(); if (p && p.lesson) openLearn(p.lesson); };
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#learnView').hidden && !document.querySelector('.modalBg.open')) closeLearn(); });
