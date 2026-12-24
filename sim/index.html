@@ -184,6 +184,33 @@ body.light.dropping::after { background: #ffffffd9; }
 .tourPrompt { position: fixed; left: 16px; bottom: 34px; z-index: 800; width: 300px; background: var(--panel); border: 1px solid var(--accent); border-radius: 12px; padding: 12px 14px; font-size: 13.5px; box-shadow: 0 10px 30px rgba(0, 0, 0, .4); }
 .tourPrompt div { display: flex; gap: 8px; margin-top: 10px; }
 .tourPrompt .btn { width: auto; padding: 0 12px; height: 30px; }
+/* combined panel: hide / show */
+.tabSpacer { flex: 1; }
+.panelToggle { background: none; border: 0; color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; padding: 0 12px; cursor: pointer; white-space: nowrap; }
+.panelToggle:hover { text-decoration: underline; }
+.simBody.flush { padding: 0; display: flex; flex-direction: column; }
+body.panelHidden .simPanel { height: auto; }
+body.panelHidden .simBody { display: none !important; }
+/* bigger code editor */
+.edTool { background: none; border: 0; border-left: 1px solid var(--line); color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; padding: 0 12px; cursor: pointer; white-space: nowrap; }
+.edTool:hover { background: var(--hover); }
+.editorWrap { position: relative; }
+.codeOutMsg { display: none; }
+body.codeOut .codeOutMsg { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 4px; position: absolute; inset: 0; z-index: 5; background: var(--bg); font-size: 14px; line-height: 1.6; padding: 20px; }
+.codeOutMsg div { display: flex; gap: 8px; margin-top: 10px; }
+.codeOutMsg .btn { width: auto; padding: 0 12px; height: 32px; }
+/* the code window (a second copy of the simulator showing only the code) */
+body.codeWindow .topbar, body.codeWindow .simCol, body.codeWindow .learnView, body.codeWindow .status, body.codeWindow #codePopBtn { display: none !important; }
+body.codeWindow .app { grid-template-rows: 1fr; }
+body.codeWindow .main { grid-template-columns: 1fr; }
+body.codeWindow .editorCol { border-right: 0; }
+.cwBar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.cwBar b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cwBar .cwNote { flex: 1; color: var(--muted); font-size: 12px; }
+.cwBar .btn { width: auto; padding: 0 12px; height: 30px; }
+.cwProbs { max-height: 24vh; overflow: auto; border-top: 1px solid var(--line); background: var(--panel); display: flex; }
+.cwProbs .panelBody { flex: 1; }
+body.codeOut .codeOutMsg span { color: var(--muted); }
 .archBack { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line2); color: var(--muted); font-size: 12px; text-decoration: none; white-space: nowrap; margin-right: 4px; }
 .archBack:hover { color: var(--text); border-color: #4a5366; }
 /* menu bar */
@@ -479,7 +506,7 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
   <div class="main">
     <div class="col editorCol">
       <div class="tabs" id="fileTabs"></div>
-      <div class="editorWrap"><div id="editor" style="height:100%"></div></div>
+      <div class="editorWrap"><div id="editor" style="height:100%"></div><div class="codeOutMsg" id="codeOutMsg"></div></div>
       <div class="vizView" id="vizView" hidden>
         <div class="vizTop">
           <div class="vizTitle"><span class="vizKick">Visualize it</span><b id="vizName"></b></div>
@@ -500,14 +527,6 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
           </div>
         </div>
         <div class="vizLegend"><span class="sw cur"></span> running now <span class="sw heat"></span> just ran (fades) <span class="sw focus"></span> the code from the lesson <span class="mono">×12</span> times this line has run</div>
-      </div>
-      <div class="bottom">
-        <div class="tabs" id="bottomTabs">
-          <div class="tab active" data-p="problems">Problems <span id="probCount" class="lbl"></span></div>
-          <div class="tab" data-p="output">Output</div>
-        </div>
-        <div class="panelBody" id="problemsPanel"></div>
-        <div class="panelBody log" id="outputPanel" style="display:none"></div>
       </div>
     </div>
 
@@ -537,13 +556,19 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
       </div>
       <div class="simPanel">
         <div class="tabs" id="simTabs">
+          <div class="tab" data-p="problems">Problems <span id="probCount" class="lbl"></span></div>
+          <div class="tab" data-p="output">Output</div>
           <div class="tab active" data-p="brain">Brain</div>
           <div class="tab" data-p="controller">Controller</div>
           <div class="tab" data-p="sensors">Sensors</div>
           <div class="tab" data-p="graph">Graph</div>
           <div class="tab" data-p="console">Terminal <span id="conCount" class="lbl"></span></div>
           <div class="tab" data-p="docs">API Reference</div>
+          <span class="tabSpacer"></span>
+          <button class="panelToggle" id="panelToggle" title="Hide or show this panel to make the field bigger">Hide ▾</button>
         </div>
+        <div class="simBody flush" data-p="problems" style="display:none"><div class="panelBody" id="problemsPanel"></div></div>
+        <div class="simBody flush" data-p="output" style="display:none"><div class="panelBody log" id="outputPanel"></div></div>
         <div class="simBody" data-p="brain">
           <div class="brainWrap">
             <div class="brainFrame"><canvas id="brain" width="480" height="240"></canvas></div>
@@ -5403,6 +5428,7 @@ const RobotModels = (() => {
   const imgCache = {};
   let docs = {};            // filename -> CodeMirror.Doc
   let activeFile = null;
+  let codeWin = null;   // the code in its own window (⧉ New window)
   let lastCompile = null;
   let built = null;         // {fn, compile, files}
   let dirtySinceBuild = true;
@@ -5502,6 +5528,76 @@ const RobotModels = (() => {
     const add = document.createElement('div'); add.className = 'tab add'; add.title = 'Add a file'; add.textContent = '+';
     add.onclick = async () => { let nn = await ask({ title: 'New file', message: 'File name, e.g. <code>src/autons.cpp</code> or <code>include/autons.h</code>', input: 'src/autons.cpp', ok: 'Create' }); if (!nn) return; nn = nn.trim(); if (!/\.(cpp|c|cc|h|hpp)$/.test(nn)) nn += '.cpp'; if (!nn.includes('/')) nn = (/\.h(pp)?$/.test(nn) ? 'include/' : 'src/') + nn; if (docs[nn]) return switchFile(nn); const content = /\.h(pp)?$/.test(nn) ? '#pragma once\n\n' : (p.style === 'pros' ? '#include "main.h"\n\n' : '#include "vex.h"\n\nusing namespace vex;\n\n'); p.files.push({ name: nn, content }); docs[nn] = CodeMirror.Doc(content, 'text/x-c++src'); persist(); switchFile(nn); };
     wrap.appendChild(add);
+    const sp = document.createElement('span'); sp.className = 'tabSpacer'; wrap.appendChild(sp);
+    const pw = document.createElement('button'); pw.className = 'edTool'; pw.id = 'codePopBtn';
+    pw.title = 'Open the code in its own window, for example on a second screen'; pw.textContent = '⧉ New window'; pw.onclick = popOutCode;
+    wrap.append(pw);
+  }
+  // ------------------------------------------------------------ bigger code editor
+  // The code in its own window: the simulator opens a second copy of itself in "code window" mode
+  // (just the files and the editor, with its own error checking). The two windows share the saved
+  // projects and talk over a BroadcastChannel: edits flow to this window, and Build / Run / Stop
+  // run the robot here, where the field is.
+  const codeChan = ('BroadcastChannel' in window) ? new BroadcastChannel('rrsim-code') : null;
+  const CODE_WIN = /^#codewin-/.test(location.hash) ? location.hash.slice(9) : null;
+  function popOutCode() {
+    if (codeWin && !codeWin.closed) { codeWin.focus(); return; }
+    persist();
+    let w = null;
+    try { if (codeChan) w = window.open(location.href.split('#')[0] + '#codewin-' + currentId, 'rrsimCode', 'width=1100,height=850'); } catch (e) { }
+    if (!w) {
+      ask({ title: 'Couldn\'t open a new window', message: 'The browser blocked the new window. Allow pop-ups for this site and try again. (Inside Claude\'s preview, new windows may not be allowed: open the simulator on robotarchive.net instead.)', cancel: '' });
+      return;
+    }
+    codeWin = w;
+    document.body.classList.add('codeOut');
+    $('#codeOutMsg').innerHTML = `<b>Your code is open in its own window.</b><span>Edit it there. ▶ Run there (or here) runs the robot on this field.</span><div><button class="btn primary" id="codeOutShow">Go to the code window</button><button class="btn" id="codeOutBack">Bring the code back here</button></div>`;
+    $('#codeOutShow').onclick = () => { try { codeWin.focus(); } catch (e) { } };
+    $('#codeOutBack').onclick = () => { try { codeWin.close(); } catch (e) { } codeBack(); };
+    const watch = setInterval(() => { if (!codeWin || codeWin.closed) { clearInterval(watch); codeBack(); } }, 500);
+  }
+  function codeBack() {
+    if (!document.body.classList.contains('codeOut')) return;
+    codeWin = null; document.body.classList.remove('codeOut');
+    editor.refresh(); runLint();
+  }
+  if (codeChan && !CODE_WIN) codeChan.onmessage = (e) => {
+    const m = e.data || {}; if (m.id !== currentId) return;
+    if (m.type === 'edit' && docs[m.name] && docs[m.name].getValue() !== m.text) { docs[m.name].setValue(m.text); dirtySinceBuild = true; persistSoon(); runLint(); }
+    else if (m.type === 'build') doBuild();
+    else if (m.type === 'run') doRun();
+    else if (m.type === 'stop') { if (SIM.prog && !SIM.prog.stopped) endProgram('Stopped', true); }
+    else if (m.type === 'closed') codeBack();
+    else if (m.type === 'files') {
+      // a file was added, renamed or deleted in the code window: take the saved list
+      const fresh = (load(LS.projects, {}) || {})[currentId]; if (!fresh) return;
+      const p = currentProject(); p.files = fresh.files;
+      for (const f of p.files) if (!docs[f.name]) docs[f.name] = CodeMirror.Doc(f.content, 'text/x-c++src'); else if (docs[f.name].getValue() !== f.content) docs[f.name].setValue(f.content);
+      for (const n of Object.keys(docs)) if (!p.files.some(f => f.name === n)) delete docs[n];
+      if (!docs[activeFile]) switchFile(p.files[0].name); else renderTabs();
+      dirtySinceBuild = true; runLint();
+    }
+  };
+  function startCodeWindow() {
+    if (!projects[CODE_WIN]) return;
+    if (currentId !== CODE_WIN) openProject(CODE_WIN);
+    document.body.classList.add('codeWindow');
+    document.title = currentProject().name + ' · code';
+    const bar = document.createElement('div'); bar.className = 'cwBar';
+    bar.innerHTML = `<b>${esc(currentProject().name)}</b><span class="cwNote">Runs on the field in the simulator window</span><button class="btn" id="cwBuild">Build</button><button class="btn run" id="cwRun">▶ Run</button><button class="btn" id="cwStop">■ Stop</button><button class="btn" id="cwBack" title="Close this window and edit in the simulator again">Bring code back</button>`;
+    $('.editorCol').prepend(bar);
+    const probs = document.createElement('div'); probs.className = 'cwProbs'; probs.appendChild($('#problemsPanel')); $('.editorCol').appendChild(probs);
+    const send = (type, extra) => codeChan.postMessage(Object.assign({ type, id: currentId }, extra || {}));
+    let t = null;
+    editor.on('change', () => { clearTimeout(t); t = setTimeout(() => { persist(); send('edit', { name: activeFile, text: editor.getValue() }); }, 300); });
+    $('#cwBuild').onclick = () => { persist(); send('edit', { name: activeFile, text: editor.getValue() }); runLint(); send('build'); };
+    $('#cwRun').onclick = () => { persist(); send('edit', { name: activeFile, text: editor.getValue() }); send('run'); };
+    $('#cwStop').onclick = () => send('stop');
+    $('#cwBack').onclick = () => { persist(); send('edit', { name: activeFile, text: editor.getValue() }); window.close(); };
+    window.addEventListener('beforeunload', () => { persist(); send('edit', { name: activeFile, text: editor.getValue() }); send('closed'); });
+    let names = currentProject().files.map(f => f.name).join('|');
+    setInterval(() => { const n = currentProject().files.map(f => f.name).join('|'); if (n !== names) { names = n; persist(); send('files'); } }, 700);
+    setTimeout(() => { editor.refresh(); editor.focus(); }, 50);
   }
   function currentFiles() { const p = currentProject(); return p.files.map(f => ({ name: f.name, content: docs[f.name] ? docs[f.name].getValue() : f.content })); }
 
@@ -5565,7 +5661,7 @@ const RobotModels = (() => {
       }
     }
     const ms = Math.round(performance.now() - t0);
-    if (errs.length) { log('error', `Build failed — ${errs.length} error${errs.length > 1 ? 's' : ''}, ${warns.length} warning${warns.length !== 1 ? 's' : ''}`); setBuildStatus(false, errs.length); showBottom('problems'); built = null; return null; }
+    if (errs.length) { log('error', `Build failed — ${errs.length} error${errs.length > 1 ? 's' : ''}, ${warns.length} warning${warns.length !== 1 ? 's' : ''}`); setBuildStatus(false, errs.length); showBottom('problems', true); built = null; return null; }
     log('ok', `Build succeeded — 0 errors, ${warns.length} warning${warns.length !== 1 ? 's' : ''} (${ms} ms)`);
     setBuildStatus(true, 0, warns.length);
     built = { fn, compile: c, files }; dirtySinceBuild = false;
@@ -5582,8 +5678,18 @@ const RobotModels = (() => {
     if (onclick) { d.style.cursor = 'pointer'; d.onclick = onclick; }
     el.appendChild(d); el.scrollTop = el.scrollHeight;
   }
-  function showBottom(which) { $$('#bottomTabs .tab').forEach(t => t.classList.toggle('active', t.dataset.p === which)); $('#problemsPanel').style.display = which === 'problems' ? '' : 'none'; $('#outputPanel').style.display = which === 'output' ? '' : 'none'; }
-  $$('#bottomTabs .tab').forEach(t => t.onclick = () => showBottom(t.dataset.p));
+  // Problems and Output share the panel under the field with Brain, Controller, Sensors...
+  // force: switch even from another tab (build errors); otherwise only move between Problems and Output
+  function showBottom(which, force = false) {
+    if (!force && simTab !== 'problems' && simTab !== 'output') return;
+    if (force && prefs.panelHidden) setPanelHidden(false);
+    const t = $(`#simTabs .tab[data-p=${which}]`); if (t) t.click();
+  }
+  function setPanelHidden(h) {
+    prefs.panelHidden = h; savePrefs();
+    document.body.classList.toggle('panelHidden', h);
+    $('#panelToggle').textContent = h ? 'Show ▴' : 'Hide ▾';
+  }
 
   // terminal
   let conLine = null, conCount = 0;
@@ -6397,7 +6503,9 @@ const RobotModels = (() => {
 
   // sim panel tabs
   let simTab = 'brain';
-  $$('#simTabs .tab').forEach(t => t.onclick = () => { simTab = t.dataset.p; $$('#simTabs .tab').forEach(x => x.classList.toggle('active', x === t)); $$('.simBody').forEach(b => b.style.display = b.dataset.p === simTab ? '' : 'none'); });
+  $('#panelToggle').onclick = () => setPanelHidden(!prefs.panelHidden);
+  setPanelHidden(!!prefs.panelHidden);
+  $$('#simTabs .tab').forEach(t => t.onclick = () => { if (prefs.panelHidden) setPanelHidden(false); simTab = t.dataset.p; $$('#simTabs .tab').forEach(x => x.classList.toggle('active', x === t)); $$('.simBody').forEach(b => b.style.display = b.dataset.p === simTab ? '' : 'none'); });
 
   // ------------------------------------------------------------ render loop
   let lastPanel = 0;
@@ -7183,7 +7291,7 @@ const RobotModels = (() => {
   const panel = $('#menuPanel'); let openMenu = null, openBtn = null;
   const MODE_SHORT = { auto: 'Auton 0:15', driver: 'Driver 1:45', match: 'Match 2:00', skills: 'Skills auton', dskills: 'Skills driver', free: 'Free run' };
   const CAMS = [['orbit', 'Free orbit', '1'], ['top', 'Top down', '2'], ['red', 'Red driver station', '3'], ['blue', 'Blue driver station', '4'], ['follow', 'Follow robot', '5'], ['robot', "Robot's eye", '6']];
-  const SIM_TABS = [['brain', 'Brain screen'], ['controller', 'Controller'], ['sensors', 'Sensors'], ['graph', 'Graph'], ['console', 'Terminal'], ['docs', 'API reference']];
+  const SIM_TABS = [['problems', 'Problems'], ['output', 'Output'], ['brain', 'Brain screen'], ['controller', 'Controller'], ['sensors', 'Sensors'], ['graph', 'Graph'], ['console', 'Terminal'], ['docs', 'API reference']];
   const setSel = (id, v) => { const el = $('#' + id); el.value = v; el.dispatchEvent(new Event('change')); };
   const MENUS = {
     file: () => [
@@ -7340,12 +7448,11 @@ const RobotModels = (() => {
     { el: ['#learnBtn'], title: 'Learn', body: 'Lessons that go from easiest to hardest, for driver control and for autonomous. Each one has code you can try and a <b>Visualize it</b> button that shows your code running line by line. <b>New to coding the robot? Start here.</b>' },
     { el: ['#chipProj', '#chipRobot', '#chipMatch'], title: 'Project, robot and match', body: 'These show which project is open, which robot you are using, and the match mode (autonomous, driver or skills) with its time. Click one to change it.' },
     { el: ['#fileTabs'], title: 'Your code files', body: '<code>main.cpp</code> is where your program goes. <code>robot-config.cpp</code> says which ports your motors and sensors are plugged into, just like on the real robot.' },
-    { el: ['#editor'], title: 'The code editor', body: 'Type your code here. Mistakes get a red underline as you type, and suggestions pop up after <code>.</code> (for example <code>LeftMotor.</code>).' },
+    { el: ['#editor'], title: 'The code editor', body: 'Type your code here. Mistakes get a red underline as you type, and suggestions pop up after <code>.</code> (for example <code>LeftMotor.</code>).<br>Need more room? <b>⧉ New window</b> opens the code in its own window (great on a second screen).' },
     { el: ['#buildBtn', '#runBtn', '#pauseBtn', '#stopBtn', '#resetBtn'], title: 'Build and run', body: '<b>Build</b> checks your code for mistakes.<br><b>▶ Run</b> builds it and starts it on the field.<br><b>❚❚</b> pauses, <b>■ Stop</b> ends the run, and <b>⟲</b> puts the robot back at its starting spot.' },
-    { el: ['#bottomTabs'], below: '#problemsPanel', title: 'Problems and Output', body: '<b>Problems</b> lists anything to fix before your code can run. Click one to jump to that line. <b>Output</b> shows what happened when you built and ran.' },
     { el: ['#fieldWrap'], title: 'The field', body: 'Your robot runs here, on this season\'s field. Before you press Run, you can <b>drag the robot</b> to move it. The timer and score show at the top.' },
     { el: ['#viewSeg', '#fsBtn', '#measureBtn'], title: 'Field tools', body: '<b>2D / 3D</b> switches the view.<br><b>Full screen</b> makes the field big (Run still works).<br><b>Measure</b>: click a spot on the field to see how far it is from the robot, in inches, and which way to turn. Handy for planning autonomous routes.' },
-    { el: ['#simTabs'], title: 'Robot info', body: '<b>Brain</b>: the robot\'s screen.<br><b>Controller</b>: your connected controller and what each button does in your code.<br><b>Sensors</b>: live readings.<br><b>Graph</b>: values over time.<br><b>Terminal</b>: what your <code>printf</code> / <code>cout</code> print.<br><b>API Reference</b>: every command you can use.' },
+    { el: ['#simTabs'], title: 'Messages and robot info', body: '<b>Problems</b>: anything to fix before your code runs (click one to jump to that line).<br><b>Output</b>: what happened when you built and ran.<br><b>Brain</b>: the robot\'s screen.<br><b>Controller</b>: your connected controller and what each button does in your code.<br><b>Sensors</b>: live readings.<br><b>Graph</b>: values over time.<br><b>Terminal</b>: what your <code>printf</code> / <code>cout</code> print.<br><b>API Reference</b>: every command you can use.<br><b>Hide</b> on the right folds this panel away to make the field bigger.' },
     { title: 'You\'re ready!', body: 'A good way to start:<br>1. Open <b>Learn</b> and do lesson <b>D1</b> (driver control) or <b>A1</b> (autonomous).<br>2. Press <b>Try it</b> to load the lesson code, then <b>▶ Run</b>.<br>3. Change a number in the code and run it again to see what happens.', end: true },
   ];
   const tour = { i: -1, box: null, card: null };
@@ -7416,8 +7523,9 @@ const RobotModels = (() => {
     card.style.left = Math.round(Math.min(vw - cw - 8, Math.max(8, x))) + 'px';
     card.style.top = Math.round(Math.min(vh - ch - 8, Math.max(8, y))) + 'px';
   }
+  if (CODE_WIN) setTimeout(startCodeWindow, 0);
   // first visit: offer the tour once (not for automated test browsers)
-  if (!prefs.tourSeen && !navigator.webdriver) {
+  if (!prefs.tourSeen && !navigator.webdriver && !CODE_WIN) {
     setTimeout(() => {
       if (prefs.tourSeen) return;
       const d = document.createElement('div'); d.id = 'tourPrompt'; d.className = 'tourPrompt';
