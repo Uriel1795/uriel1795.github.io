@@ -1853,12 +1853,29 @@ function assignRoles() {
   }
   if (parsePorts(W.intake).length) { intake.clear(); parsePorts(W.intake).forEach(x => intake.add(x.port)); }
   const lift = {}, other = {};
+  // a lift or motor part with no ports in the robot settings: the code's motors named like it drive it
+  const byName = {};
+  for (const pt of parts) {
+    if ((pt.kind !== 'lift' && pt.kind !== 'motor') || parsePorts(pt.ports).length) continue;
+    const words = pt.kind === 'lift' ? ['lift', 'dr4b', 'fourbar', 'elev', ...nameTokens(pt.name || '')] : nameTokens(pt.name || '').filter(w => w.length > 2 && !/^(motor|motors|the|and)$/.test(w));
+    if (!words.length) continue;
+    for (const { name, obj } of SIM.devices) {
+      if (!(obj instanceof VexMotor || obj instanceof ProsMotor)) continue;
+      if (!nameTokens(name).some(t => words.some(w => t === w || t.startsWith(w)))) continue;
+      for (const m of motorRevOf(obj)) if (!byName[m.port]) byName[m.port] = { id: pt.id, kind: pt.kind, rev: m.rev };
+    }
+  }
+  SIM.autoParts = byName;
+  for (const [port, a] of Object.entries(byName)) { (a.kind === 'lift' ? lift : other)[port] = a.id; L.delete(+port); R.delete(+port); intake.delete(+port); }
   for (const pt of parts) {
     if (pt.kind === 'lift' || pt.kind === 'motor') for (const x of parsePorts(pt.ports)) { (pt.kind === 'lift' ? lift : other)[x.port] = pt.id; L.delete(x.port); R.delete(x.port); intake.delete(x.port); }
     if (pt.kind === 'sensor' && pt.sensor === 'rotation') { const n = (parsePorts(pt.port)[0] || {}).port; if (n && pt.on === 'fwd') fwd = n; if (n && pt.on === 'side') side = n; }
   }
   for (const p of intake) { L.delete(p); R.delete(p); }
   for (const ap of armPorts) if (/^\d+$/.test(ap)) { const n = +ap; L.delete(n); R.delete(n); intake.delete(n); }
+  // the names listed for each side: only devices that still have a port on that side
+  const onSide = (set, nameList) => nameList.filter(n => n === 'robot settings' || SIM.devices.some(d => d.name === n && motorPortsOf(d.obj).some(p => set.has(p)) || (d.name === n && (d.obj instanceof VexDrivetrain || d.obj instanceof JarDrive))));
+  src.L = onSide(L, src.L); src.R = onSide(R, src.R);
   SIM.roles = { L: [...L].sort((a, b) => a - b), R: [...R].sort((a, b) => a - b), intake: [...intake], claw, fwdTracker: fwd, sideTracker: side, src, lift, other };
   for (const k in SIM.motors) applyRole(SIM.motors[k]);
   SIM.hooks.rolesChanged && SIM.hooks.rolesChanged();
@@ -1871,7 +1888,13 @@ function applyRole(m) {
   m.part = part ? part.id : null; m.lag = 1;
   // the motor's real speed comes from the robot (its cartridge / motor type) when the robot says, otherwise from the code
   if (m.side) { m.maxRpm = W.driveMotor === '5.5' ? 200 : p.cartridge; m.lag = motorLag(W.driveMotor); }
-  else if (part) { m.maxRpm = motorRpm(part.motor, part.cart); m.lag = motorLag(part.motor); m.mount = (parsePorts(part.ports).find(x => x.port === m.port) || {}).rev ? -1 : 1; }
+  else if (part) {
+    m.maxRpm = motorRpm(part.motor, part.cart); m.lag = motorLag(part.motor);
+    const auto = SIM.autoParts && SIM.autoParts[m.port];
+    // found by name (no ports in the robot settings): trust the code, so forward in the code is up
+    m.mount = auto ? (auto.rev ? -1 : 1) : (parsePorts(part.ports).find(x => x.port === m.port) || {}).rev ? -1 : 1;
+    if (auto && !part.cart && m.declaredRpm) m.maxRpm = m.declaredRpm;
+  }
   else if (m.role === 'intake' && parsePorts(W.intake).length) { m.maxRpm = motorRpm(W.intakeMotor, W.intakeCart); m.lag = motorLag(W.intakeMotor); }
   else if (m.declaredRpm) m.maxRpm = m.declaredRpm;
 }
@@ -1900,14 +1923,18 @@ function wiringReport() {
   lines.push(`Claw: ${r.claw ? '3-wire ' + r.claw : 'none'}${r.claw && !p.claw ? ' — but this robot has no claw' : ''}`);
   // motors that aren't the drive or intake: say which, and whether the robot settings know what they move
   {
-    const known = new Set([...r.L, ...r.R, ...r.intake, ...Object.keys(r.lift || {}).map(Number), ...Object.keys(r.other || {}).map(Number), ...armsOf(p).map(armPortOf).filter(x => /^\d+$/.test(x)).map(Number)]);
+    const known = new Set([...r.L, ...r.R, ...r.intake, ...Object.keys(SIM.autoParts || {}).map(Number), ...Object.keys(r.lift || {}).map(Number), ...Object.keys(r.other || {}).map(Number), ...armsOf(p).map(armPortOf).filter(x => /^\d+$/.test(x)).map(Number)]);
     const other = [];
     for (const d of SIM.devices) {
       if (d.obj instanceof VexMotorGroup || d.obj instanceof VexDrivetrain || d.obj instanceof JarDrive || (d.obj instanceof ProsMotor && d.obj.parts.length > 1)) continue;
       const ports = motorPortsOf(d.obj); if (!ports.length) continue;
       const free = ports.filter(n => !r.L.includes(n) && !r.R.includes(n) && !r.intake.includes(n));
-      if (free.length) other.push({ name: d.name, ports: free, known: free.every(n => known.has(n)) });
+      if (free.length && !free.every(n => SIM.autoParts && SIM.autoParts[n])) other.push({ name: d.name, ports: free, known: free.every(n => known.has(n)) });
     }
+    // parts that found their motors by name (no ports in the robot settings)
+    const found = {};
+    for (const [port, a] of Object.entries(SIM.autoParts || {})) { const pt = partsOf(p).find(q => q.id === a.id); const dev = SIM.devices.find(d => motorRevOf(d.obj).some(m => m.port === +port) && !(d.obj instanceof VexMotorGroup)); (found[pt ? pt.name || PART_KINDS[pt.kind] : '?'] = found[pt ? pt.name || PART_KINDS[pt.kind] : '?'] || []).push(`${dev ? dev.name : 'motor'} (PORT${port})`); }
+    for (const [nm, list] of Object.entries(found)) lines.push(`${nm}: ${list.join(', ')} — found by name`);
     if (other.length) lines.push(`Other motors: ${other.map(o => `${o.name} (${o.ports.map(n => 'PORT' + n).join(', ')})`).join(', ')}${other.some(o => !o.known) ? ' — tell the simulator what they move in Robot → Edit robots (More parts, or the Parts view)' : ''}`);
   }
   if (r.fwdTracker || r.sideTracker) lines.push(`Tracking wheels: ${r.fwdTracker ? 'forward PORT' + r.fwdTracker : ''}${r.fwdTracker && r.sideTracker ? ', ' : ''}${r.sideTracker ? 'sideways PORT' + r.sideTracker : ''}`);
@@ -1970,7 +1997,7 @@ function robotWiringCheck(lines, warn) {
     .map(pt => ({ what: (pt.name || SENSOR_TYPES[pt.sensor].name).trim(), port: parsePorts(pt.port)[0].port, type: pt.sensor }));
   if (!groups.length && !adis.length && !smarts.length) return;
   const code = codeDevices(), code_ = code, P = (n) => 'PORT' + n, nm = (d) => d.names.join(' / ');
-  lines.push('Checked against this robot\'s parts and wiring:');
+  const head = lines.length; lines.push('Checked against this robot\'s parts and wiring:');
   for (const g of groups) {
     if (!g.ports.length) continue;
     const found = g.ports.filter(x => code.motors[x.port]);
@@ -2015,6 +2042,7 @@ function robotWiringCheck(lines, warn) {
     for (const [port, d] of Object.entries(code.smart)) if (!used.has(+port) && !(d.type === 'rotation' && (+port === SIM.roles.fwdTracker || +port === SIM.roles.sideTracker))) warn.push(`Your code has a ${d.type} sensor (${nm(d)}) on ${P(port)}, but this robot has nothing on ${P(port)}.`);
     for (const [port, d] of Object.entries(code.adi)) if (!adis.some(a => a.port === port) && port !== arm) warn.push(`Your code uses 3-wire port ${port} (${nm(d)}), but nothing is plugged into ${port} on this robot.`);
   }
+  if (lines.length === head + 1) lines.pop();   // nothing listed under the heading
 }
 
 function physAdi(port) { port = String(port).toUpperCase(); if (!SIM.adi[port]) SIM.adi[port] = { value: 0 }; return SIM.adi[port]; }
@@ -2093,7 +2121,7 @@ function stepMotors(dt) {
   // round (a minus port) goes up when it spins backward. The lift stops at the bottom and at the top.
   for (const pt of partsOf(p)) {
     if (pt.kind !== 'lift') continue;
-    const arr = lifts[pt.id] || [], st = liftState(pt.id), L = liftSpec(pt), expected = parsePorts(pt.ports).length || 1;
+    const arr = lifts[pt.id] || [], st = liftState(pt.id), L = liftSpec(pt), expected = parsePorts(pt.ports).length || arr.length || 1;
     if (!arr.length) { st.v = 0; continue; }
     let tgt = 0, tau = 0;
     for (const { m, tg } of arr) { tgt += tg.rpm * (m.mount || 1); tau += tg.tau; }
@@ -5654,6 +5682,13 @@ const View3D = (() => {
           else { const m = linkMotor(lv.link); if (m) a = m.pos * Math.PI / 180; }
           lv.pivot.rotation[lv.axis] = -a;
         }
+        if (lv.kind === 'rig' && lv.rig) {
+          const pt = lv.rig.pt; let stateDeg = 0;
+          if (pt.kind === 'lift') stateDeg = (SIM.lifts && SIM.lifts[pt.id] ? SIM.lifts[pt.id].deg : 0);
+          else { const m = linkMotor(lv.link); stateDeg = m ? m.pos : 0; }
+          const dl = RobotModels.rigDelta(SIM.preset, lv.rig, stateDeg), mats = RobotModels.rigPose(lv.rig, dl.deg, dl.slide);
+          for (const [key, h] of lv.holders) { const M = mats.get(key); if (M) h.matrix.copy(M); else h.matrix.identity(); h.matrixWorldNeedsUpdate = true; }
+        }
         if (lv.link !== 'drive') { const on = linkActive(lv.link); for (const mt of lv.mats) if (mt.emissive) mt.emissive.setHex(on ? 0x5a3a08 : 0x000000); }
       }
       const im = SIM.motors[SIM.roles.intake[0]]; if (roller && im) roller.rotation.x = -im.pos * Math.PI / 180 * 0.5;
@@ -5881,14 +5916,31 @@ const RobotModels = (() => {
       const parts = splitMesh(mesh), g = mesh.geometry, pos = g.attributes.position, idx = g.index ? g.index.array : null;
       const gname = groupOf(mesh.name || (mesh.parent && mesh.parent.name)), names = nameChain(mesh);
       parts.forEach((tris, ci) => {
-        const box = new THREE.Box3();
-        for (const t of tris) for (let k = 0; k < 3; k++) { const vi = idx ? idx[3 * t + k] : 3 * t + k; v.fromBufferAttribute(pos, vi).applyMatrix4(mesh.matrixWorld); box.expandByPoint(v); }
+        const box = new THREE.Box3(), S = [0, 0, 0, 0, 0, 0, 0, 0, 0]; let cnt = 0;
+        for (const t of tris) for (let k = 0; k < 3; k++) {
+          const vi = idx ? idx[3 * t + k] : 3 * t + k; v.fromBufferAttribute(pos, vi).applyMatrix4(mesh.matrixWorld); box.expandByPoint(v);
+          S[0] += v.x; S[1] += v.y; S[2] += v.z; S[3] += v.x * v.x; S[4] += v.y * v.y; S[5] += v.z * v.z; S[6] += v.x * v.y; S[7] += v.x * v.z; S[8] += v.y * v.z; cnt++;
+        }
+        // the piece's main direction (principal axis of its corners) and how far it reaches along it
+        const mu = [S[0] / cnt, S[1] / cnt, S[2] / cnt];
+        const C = [[S[3] / cnt - mu[0] * mu[0], S[6] / cnt - mu[0] * mu[1], S[7] / cnt - mu[0] * mu[2]], [0, S[4] / cnt - mu[1] * mu[1], S[8] / cnt - mu[1] * mu[2]], [0, 0, S[5] / cnt - mu[2] * mu[2]]];
+        C[1][0] = C[0][1]; C[2][0] = C[0][2]; C[2][1] = C[1][2];
+        const mul = (M, x) => [M[0][0] * x[0] + M[0][1] * x[1] + M[0][2] * x[2], M[1][0] * x[0] + M[1][1] * x[1] + M[1][2] * x[2], M[2][0] * x[0] + M[2][1] * x[1] + M[2][2] * x[2]];
+        const norm = (x) => { const l = Math.hypot(...x) || 1; return x.map(y => y / l); };
+        let e1 = norm([1, 0.7, 0.3]); for (let it = 0; it < 40; it++) e1 = norm(mul(C, e1));
+        const l1 = mul(C, e1).reduce((a, y, i) => a + y * e1[i], 0);
+        const C2 = C.map((row, i) => row.map((c, j) => c - l1 * e1[i] * e1[j]));
+        let e2 = norm([e1[1] - e1[2], e1[2] - e1[0], e1[0] - e1[1]]); for (let it = 0; it < 40; it++) e2 = norm(mul(C2, e2));
+        const l2 = Math.max(0, mul(C2, e2).reduce((a, y, i) => a + y * e2[i], 0));
+        let tmin = Infinity, tmax = -Infinity;
+        for (const t of tris) for (let k = 0; k < 3; k++) { const vi = idx ? idx[3 * t + k] : 3 * t + k; v.fromBufferAttribute(pos, vi).applyMatrix4(mesh.matrixWorld); const tt = (v.x - mu[0]) * e1[0] + (v.y - mu[1]) * e1[1] + (v.z - mu[2]) * e1[2]; if (tt < tmin) tmin = tt; if (tt > tmax) tmax = tt; }
+        const pca = { dir: e1, len: tmax - tmin, width: 2 * Math.sqrt(3 * l2), ends: [mu.map((m, i) => m + e1[i] * tmin), mu.map((m, i) => m + e1[i] * tmax)] };
         const size = box.getSize(new THREE.Vector3()), mm = [size.x, size.y, size.z].map(x => x * 1000);
         const dims = [...mm].sort((x, y) => y - x);
         // a round piece (wheel, roller, gear): two sides about equal; it turns about the third
         const pairs = [[1, 2, 0], [0, 2, 1], [0, 1, 2]].map(([i, j, k]) => ({ k, d: Math.abs(mm[i] - mm[j]) / Math.max(mm[i], mm[j], 1e-6), m: Math.min(mm[i], mm[j]) }));
         const round = pairs.filter(q => q.d < 0.06 && q.m > 12).sort((x, y) => x.d - y.d)[0];
-        const pc = { key: mi + ':' + ci, mi, ci, tris, group: gname, names, box, size: mm, center: box.getCenter(new THREE.Vector3()), dims: dims.map(x => Math.round(x)), round: round ? 'xyz'[round.k] : null, diam: round ? round.m : 0, color: mesh.material && mesh.material.color ? '#' + mesh.material.color.getHexString() : '#999999' };
+        const pc = { key: mi + ':' + ci, mi, ci, tris, group: gname, names, box, size: mm, pca, center: box.getCenter(new THREE.Vector3()), dims: dims.map(x => Math.round(x)), round: round ? 'xyz'[round.k] : null, diam: round ? round.m : 0, color: mesh.material && mesh.material.color ? '#' + mesh.material.color.getHexString() : '#999999' };
         pc.guess = guess(names, dims, gname);
         list.push(pc);
         if (!groups.has(gname)) groups.set(gname, []); groups.get(gname).push(pc);
@@ -5948,7 +6000,145 @@ const RobotModels = (() => {
     if (!pc.round) return false;
     const own = p.modelTags && p.modelTags.pieces && p.modelTags.pieces[pc.key];
     if (own && own.spin != null) return !!own.spin;
+    if (rigKind(p, link)) return rigKind(p, link) === 'spin+swing' && !!pc.round;   // lifts and arms move their pieces instead
     return motorLink(p, link) && (link !== 'drive' || pc.diam >= 30 || (pc.guess && pc.guess.what === 'wheel'));
+  }
+  // ---------------------------------------------------------------- rigs: pieces a motor moves
+  // A lift, a motor part or a motor-driven Toggle mechanism moves its pieces about an axle (picked in the Parts
+  // view, or set from the gear a motor was added next to): modelTags.pivots[partId] = { at:[x,y,z], axis, pose }.
+  //   four-bar / arm: bars swing about their pivot ends; whatever sits at their far ends moves with them, level
+  //   DR4B: the lower bars swing, the upper bars swing back the other way from the middle joint, the top rises straight
+  //   elevator: the moving pieces slide straight up
+  //   motor part / motor Toggle mechanism: the pieces turn about the axle
+  // the three axles (made when first needed: the 3D library loads after this file)
+  let AXV_ = null; const AXV = new Proxy({}, { get: (_, k) => { if (!AXV_) AXV_ = { x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) }; return AXV_[k]; } });
+  const partOf = (p, link) => /^part:/.test(link || '') ? (p.parts || []).find(q => q.id === link.slice(5)) : null;
+  // 'lift' | 'swing' (an arm or a motor part's non-round pieces) | 'spin+swing' | null
+  function rigKind(p, link) {
+    const pt = partOf(p, link); if (!pt) return null;
+    if (pt.kind === 'lift') return 'lift';
+    if (pt.kind === 'arm' && (pt.how || 'arm') === 'arm' && /^\d+$/.test(String(pt.port || ''))) return 'swing';
+    if (pt.kind === 'motor') return 'spin+swing';
+    return null;
+  }
+  const ROLE_NAMES = { still: 'Stays still', bar1: 'Lower bar (swings)', bar2: 'Upper bar (DR4B, swings back)', top: 'Moves with the top', rigid: 'Moves with the nearest bar', swing: 'Turns about the axle' };
+  // Find the axle by itself: the round piece (usually the gear the motor drives) that the most bars have an end on.
+  function autoPivot(p, info, link) {
+    const ps = info.list.filter(q => linkOf(p, q) === link); if (!ps.length) return null;
+    const bars = ps.filter(q => q.pca && q.pca.len >= 0.07 && q.pca.len >= 3 * q.pca.width && Math.abs(q.pca.dir[1]) <= 0.85);
+    let best = null;
+    for (const r of ps) {
+      if (!r.round || r.diam < 20) continue;
+      const A = AXV[r.round], c = r.center;
+      const plane = (x) => { const d = new THREE.Vector3(...x).sub(c); return d.sub(A.clone().multiplyScalar(d.dot(A))).length(); };
+      const n = bars.filter(b => b.pca.ends.some(e => plane(e) < Math.max(0.03, r.diam / 2000))).length;
+      const score = n * 1000 + r.diam;   // most bars first, then the biggest gear
+      if (n && (!best || score > best.score)) best = { score, r };
+    }
+    if (best) return { at: [best.r.center.x, best.r.center.y, best.r.center.z], axis: best.r.round, auto: true };
+    // a part with round pieces but no bars (a motor part, a roller): its biggest round piece
+    const big = ps.filter(q => q.round).sort((a, b) => b.diam - a.diam)[0];
+    return big && rigKind(p, link) !== 'lift' ? { at: [big.center.x, big.center.y, big.center.z], axis: big.round, auto: true } : null;
+  }
+  function pivotOf(p, info, link) { const pt = partOf(p, link), T = p.modelTags || {}; return (pt && T.pivots && T.pivots[pt.id]) || autoPivot(p, info, link); }
+  function buildRig(p, info, link) {
+    const pt = partOf(p, link), kind = rigKind(p, link), T = p.modelTags || {}, pv = pt ? pivotOf(p, info, link) : null;
+    if (!kind || !pv) return null;
+    const P = new THREE.Vector3(...pv.at), A = AXV[pv.axis] || AXV.x, roles = new Map();
+    const pieces = info.list.filter(q => linkOf(p, q) === link && !(kind === 'spin+swing' && q.round && spinsOf(p, q, link)));
+    const own = (q) => T.pieces && T.pieces[q.key] && T.pieces[q.key].role;
+    const V = (a) => new THREE.Vector3(...a);
+    const planeDist = (x) => { const d = x.clone().sub(P); return d.sub(A.clone().multiplyScalar(d.dot(A))).length(); };
+    if (kind !== 'lift' || liftSpec(pt).type === 'elevator') {
+      // everything turns about the axle (arm / motor part) or slides up (elevator), unless told to stay
+      for (const q of pieces) roles.set(q.key, { role: own(q) === 'still' ? 'still' : (kind === 'lift' ? 'slide' : 'swing') });
+      // which way is "out / up" for an arm: the way that lifts the pieces' middle
+      let sign = 1;
+      if (kind === 'swing') { const c = new THREE.Vector3(); pieces.forEach(q => c.add(q.center)); c.multiplyScalar(1 / Math.max(1, pieces.length)); const r = c.clone().sub(P).applyAxisAngle(A, 0.1).add(P); sign = r.y >= c.y ? 1 : -1; }
+      return { kind, P, A, sign, roles, pt, pose: pv.pose || 'down' };
+    }
+    const dr4b = liftSpec(pt).type === 'dr4b';
+    const isBar = (q) => q.pca && q.pca.len >= 0.07 && q.pca.len >= 3 * q.pca.width;
+    const vertical = (q) => Math.abs(q.pca.dir[1]) > 0.85;
+    const bars1 = [], bars2 = [];
+    // lower bars: their near end is at the axle (four-bars: each bar has its own pivot close to it)
+    for (const q of pieces) {
+      const o = own(q); if (o && o !== 'bar1' && o !== 'bar2') continue;
+      if (!o && (!isBar(q) || vertical(q))) continue;
+      const [a, b] = q.pca.ends.map(V), [n, f] = planeDist(a) <= planeDist(b) ? [a, b] : [b, a];
+      const near = planeDist(n) <= Math.max(0.5 * q.pca.len, 0.06);
+      if (o === 'bar1' || (!o && near)) bars1.push({ q, n, f });
+      else if (o === 'bar2' || (!o && dr4b)) bars2.push({ q, n: null, f: null, ends: [a, b] });
+    }
+    // which way is up for each lower bar
+    for (const b of bars1) { const r = b.f.clone().sub(b.n).applyAxisAngle(A, 0.05).add(b.n); b.s = r.y >= b.f.y ? 1 : -1; roles.set(b.q.key, { role: 'bar1', bar: b }); }
+    // upper bars hang off the lower bars' far ends (the middle joint)
+    for (const b of bars2) {
+      let best = null;
+      for (const l of bars1) for (const e of b.ends) { const d = e.distanceTo(l.f); if (!best || d < best.d) best = { d, l, e }; }
+      if (!best) continue;
+      b.joint = best.l; b.n = best.e; b.f = b.ends.find(e => e !== best.e) || best.e; roles.set(b.q.key, { role: 'bar2', bar: b });
+    }
+    // everything else: at a pivot -> turns with that bar; at a joint or the top -> moves with it, level;
+    // along a bar -> part of it; otherwise stays still (towers, base)
+    const refs = [...bars1.map(b => ({ pt: b.f, of: b, type: 'f1' })), ...bars2.filter(b => b.joint).map(b => ({ pt: b.f, of: b, type: 'f2' }))];
+    const planeDistTo = (a, b) => { const d = b.clone().sub(a); return d.sub(A.clone().multiplyScalar(d.dot(A))).length(); };
+    const segDist = (x, a, b) => { const ab = b.clone().sub(a), t = Math.max(0, Math.min(1, x.clone().sub(a).dot(ab) / Math.max(1e-9, ab.lengthSq()))); return x.distanceTo(a.clone().add(ab.multiplyScalar(t))); };
+    for (const q of pieces) {
+      if (roles.has(q.key)) continue;
+      const o = own(q), c = q.center;
+      if (o === 'still') { roles.set(q.key, { role: 'still' }); continue; }
+      const nearRef = refs.map(r => ({ r, d: q.box.distanceToPoint(r.pt) })).sort((x, y) => x.d - y.d)[0];
+      const allBars = [...bars1, ...bars2.filter(b => b.joint)];
+      const nearBar = allBars.map(b => ({ b, d: segDist(c, b.n, b.f) })).sort((x, y) => x.d - y.d)[0];
+      const atPivot = bars1.map(b => ({ b, d: q.box.distanceToPoint(b.n) })).sort((x, y) => x.d - y.d)[0];
+      // a gear or hub on a lower bar's pivot turns with that bar (that's how the motor drives it)
+      const pivotHit = atPivot && (q.round ? planeDistTo(atPivot.b.n, q.center) < Math.max(0.012, q.diam / 4000) : atPivot.d < 0.01);
+      if (o === 'rigid' || (!o && pivotHit)) { const b = o === 'rigid' && nearBar ? nearBar.b : atPivot.b; roles.set(q.key, { role: 'rigid', bar: b }); continue; }
+      if (o === 'top' || (!o && nearRef && nearRef.d < 0.04)) { if (nearRef) roles.set(q.key, { role: 'top', ref: nearRef.r }); continue; }
+      if (!o && nearBar && nearBar.d < 0.025) { roles.set(q.key, { role: 'rigid', bar: nearBar.b }); continue; }
+      roles.set(q.key, { role: 'still' });
+    }
+    return { kind, P, A, roles, pt, pose: pv.pose || 'down', dr4b };
+  }
+  // the matrix for every moving piece at a lift angle / arm angle `deg` (degrees from where the model shows it)
+  function rigPose(rig, deg, liftFracDelta) {
+    const out = new Map(), A = rig.A, d = deg * Math.PI / 180;
+    const rotAbout = (pt, ang, shift) => new THREE.Matrix4().makeTranslation(pt.x + (shift ? shift.x : 0), pt.y + (shift ? shift.y : 0), pt.z + (shift ? shift.z : 0)).multiply(new THREE.Matrix4().makeRotationAxis(A, ang)).multiply(new THREE.Matrix4().makeTranslation(-pt.x, -pt.y, -pt.z));
+    if (rig.kind !== 'lift') {
+      for (const [key, r] of rig.roles) if (r.role === 'swing') out.set(key, rotAbout(rig.P, (rig.sign || 1) * d));
+      return out;
+    }
+    if (rig.roles.size && [...rig.roles.values()].some(r => r.role === 'slide')) {
+      const m = new THREE.Matrix4().makeTranslation(0, liftFracDelta || 0, 0);
+      for (const [key, r] of rig.roles) if (r.role === 'slide') out.set(key, m);
+      return out;
+    }
+    const M1 = new Map(), M2 = new Map(), F1 = new Map(), F2 = new Map();
+    for (const r of rig.roles.values()) if (r.role === 'bar1' && !M1.has(r.bar)) { const m = rotAbout(r.bar.n, r.bar.s * d); M1.set(r.bar, m); F1.set(r.bar, r.bar.f.clone().applyMatrix4(m)); }
+    for (const r of rig.roles.values()) if (r.role === 'bar2' && !M2.has(r.bar)) {
+      const j = r.bar.joint, shift = F1.get(j).clone().sub(j.f), m = rotAbout(r.bar.n, -j.s * d, shift);
+      M2.set(r.bar, m); F2.set(r.bar, r.bar.f.clone().applyMatrix4(m));
+    }
+    for (const [key, r] of rig.roles) {
+      if (r.role === 'bar1') out.set(key, M1.get(r.bar));
+      else if (r.role === 'bar2') out.set(key, M2.get(r.bar));
+      else if (r.role === 'rigid') out.set(key, M1.get(r.bar) || M2.get(r.bar) || new THREE.Matrix4());
+      else if (r.role === 'top') { const to = (r.ref.type === 'f1' ? F1 : F2).get(r.ref.of); if (to) out.set(key, new THREE.Matrix4().makeTranslation(to.x - r.ref.pt.x, to.y - r.ref.pt.y, to.z - r.ref.pt.z)); }
+    }
+    return out;
+  }
+  // how far a rig is moved from the pose drawn in the model: { deg, slide } (slide in metres, for elevators)
+  function rigDelta(p, rig, stateDeg) {
+    const pt = rig.pt;
+    if (pt.kind === 'lift') {
+      const sp = liftSpec(pt), base = rig.pose === 'up' ? sp.angle : 0, deg = stateDeg - base;
+      const hs = { down: (+sp.down || p.modelHeight || p.height || 14) * 0.0254 }; hs.top = Math.max((+sp.top || 0) * 0.0254, hs.down);
+      const slide = (liftHeightFrac(sp, stateDeg) - liftHeightFrac(sp, base)) * (hs.top - hs.down);
+      return { deg, slide };
+    }
+    if (pt.kind === 'arm') return { deg: Math.max(0, Math.min(+pt.deploy || 90, Math.abs(stateDeg))) };
+    return { deg: stateDeg };
   }
   // The model for the 3D view. Tagged pieces are cut out into their own meshes: round ones that spin go on a
   // pivot at their centre (obj.userData.live has what to turn and what to light up, and why).
@@ -5961,8 +6151,10 @@ const RobotModels = (() => {
     obj.updateMatrixWorld(true);
     const live = [], meshes = meshesOf(obj);
     // what happens to each piece: spin on its own pivot, ride on its hub's pivot, light up, or stay as it is
-    const plan = new Map();
-    for (const q of info.list) { const l = linkOf(p, q); if (spinsOf(p, q, l)) plan.set(q.key, { act: 'spin', link: l }); }
+    const plan = new Map(), rigs = new Map();
+    for (const q of info.list) { const l = linkOf(p, q); if (rigKind(p, l) && !rigs.has(l)) rigs.set(l, buildRig(p, info, l)); }
+    for (const [l, rg] of rigs) if (rg) for (const [key, r] of rg.roles) if (r.role !== 'still') plan.set(key, { act: 'move', link: l });
+    for (const q of info.list) { if (plan.has(q.key)) continue; const l = linkOf(p, q); if (spinsOf(p, q, l)) plan.set(q.key, { act: 'spin', link: l }); }
     for (const q of info.list) {
       if (plan.has(q.key)) continue;
       const hub = q.rider && plan.get(q.rider);
@@ -5994,6 +6186,14 @@ const RobotModels = (() => {
       const pivot = new THREE.Group(); pivot.position.copy(obj.worldToLocal(q.center.clone())); obj.add(pivot); obj.updateMatrixWorld(true); pivot.attach(m2);
       const lv = { kind: 'spin', pivot, axis: q.round, link: a.link, side: q.center.x < 0 ? 'L' : 'R', mats: [m2.material], diam: q.wheelDiam || (q.guess && q.guess.diam) || q.diam / 25.4 };
       live.push(lv); pivots.set(q.key, lv);
+    }
+    // moving pieces: each on its own holder whose matrix the 3D view sets every frame
+    const rigLive = new Map();
+    for (const q of info.list) {
+      const a = plan.get(q.key), m2 = cut.get(q.key); if (!a || a.act !== 'move' || !m2) continue;
+      let lv = rigLive.get(a.link); if (!lv) { lv = { kind: 'rig', link: a.link, rig: rigs.get(a.link), holders: new Map(), mats: [] }; rigLive.set(a.link, lv); live.push(lv); }
+      const h = new THREE.Group(); h.matrixAutoUpdate = false; obj.add(h); obj.updateMatrixWorld(true); h.attach(m2); h.matrix.identity(); h.updateMatrixWorld(true);
+      lv.holders.set(q.key, h); lv.mats.push(m2.material);
     }
     for (const q of info.list) {
       const a = plan.get(q.key), m2 = cut.get(q.key); if (!a || a.act !== 'ride' || !m2) continue;
@@ -6041,6 +6241,8 @@ const RobotModels = (() => {
     const r = sharedRenderer();
     (function frame() {
       if (stop || !canvas.isConnected) return;
+      // the editor is closed (hidden, not removed): don't draw, just wait
+      if (!canvas.offsetParent) { requestAnimationFrame(frame); return; }
       a += 0.006; const d = span * 2.4;
       cam.position.set(Math.sin(a) * d, span * 1.1, Math.cos(a) * d); cam.lookAt(0, size.y * 0.35, 0);
       r.setSize(canvas.width, canvas.height, false); r.render(scene, cam);
@@ -6063,7 +6265,7 @@ const RobotModels = (() => {
   }
   async function remove(id) { cache.delete(id); try { await del(id); } catch (e) { } }
   async function copy(fromId, toId) { const b = await getBuf(fromId); if (b) await put(toId, b); }
-  return { add, remove, copy, load, key, object, topDown, preview, prepared, edgeHeights, cache, UNIT, UNIT_NAMES, guessUnits, pieces, linkOf, spinsOf, groupSuggest, sharedRenderer, meshesOf };
+  return { add, remove, copy, load, key, object, topDown, preview, prepared, edgeHeights, cache, UNIT, UNIT_NAMES, guessUnits, pieces, linkOf, spinsOf, groupSuggest, sharedRenderer, meshesOf, rigKind, buildRig, rigPose, rigDelta, ROLE_NAMES, pivotOf };
 })();
 
 // ============================================================================
@@ -6470,6 +6672,8 @@ const RobotModels = (() => {
     const mode = prefs.mode;
     SIM.match = { mode, plan: MODES[mode], phase: 'pre', startT: null, length: 0, task: null, endedAt: null };
     conSys(`▶ Program started · ${$('#modeSel').selectedOptions[0].textContent} · ${SIM.preset.name}`, 'sys');
+    // once per visit: the simulator is a place to plan and test, not a copy of the real robot
+    if (!window.__simNoteShown) { window.__simNoteShown = true; conSys('ℹ The simulator is close to a real robot, not the same. Use it to plan and test your route, then tune your code on the real robot.', 'sys'); }
     if (SIM.realistic) {
       const ph = realPhys(), tag = (k) => ph.measured.includes(k) ? ' (measured)' : '';
       conSys(`Realistic physics this run: wheel scrub ${ph.scrub.toFixed(1)}%${tag('scrub')} · inertial scale ${ph.imuScale >= 0 ? '+' : ''}${ph.imuScale.toFixed(2)}%${tag('imuScale')} · drift ${ph.drift >= 0 ? '+' : ''}${ph.drift.toFixed(2)}°/min${tag('drift')} · ${ph.slowSide === 'L' ? 'left' : 'right'} side ${ph.sideDiff.toFixed(1)}% slower${tag('sideDiff')}`, 'sys');
@@ -7583,6 +7787,32 @@ const RobotModels = (() => {
     g.position.set(m.at[0], m.at[1], m.at[2]); g.traverse(o => { if (o.isMesh) o.castShadow = true; });
     return g;
   }
+  // What the simulator can tell by itself when a model is added: tag groups from their names
+  // (Drivetrain -> drive, Lift -> a lift, Intake -> intake...). Axles are found when needed.
+  function autoTagModel(p) {
+    const info = RobotModels.pieces(p); if (!info) return false;
+    p.modelTags = p.modelTags || { groups: {}, pieces: {} }; const T = p.modelTags; T.groups = T.groups || {}; T.pieces = T.pieces || {};
+    let any = false;
+    const newPartFor = (kind, name) => {
+      const pt = { id: 'pt' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, name, inModel: true };
+      if (kind === 'lift') Object.assign(pt, { type: /dr4b|double/i.test(name) ? 'dr4b' : /elev|slide|cascade/i.test(name) ? 'elevator' : 'fourbar', ports: '', motor: '11', cart: 200, motorTeeth: 12, liftTeeth: 60, angle: 90, start: -45, side: 'inside' });
+      if (kind === 'arm') Object.assign(pt, { how: 'arm', port: '', side: 'front', reach: 4, width: 2, deploy: 90, diam: 2.75 });
+      if (kind === 'piston') Object.assign(pt, { port: '', side: 'front' });
+      p.parts = [...(p.parts || []), pt]; return 'part:' + pt.id;
+    };
+    for (const g of info.groups) {
+      if (T.groups[g.name]) continue; let s2 = RobotModels.groupSuggest(g.name); if (!s2) continue;
+      if (s2 === 'intake' && !p.intake) p.intake = true; if (s2 === 'claw' && !p.claw) p.claw = true;
+      if (/^kind:/.test(s2)) { const kind = s2.slice(5), same = (p.parts || []).find(q => q.kind === kind && (q.name || '') === g.name); s2 = same ? 'part:' + same.id : newPartFor(kind, g.name); }
+      T.groups[g.name] = s2; any = true;
+      p.wiring = p.wiring || {};
+      if (s2 === 'drive') p.wiring.driveInModel = true; if (s2 === 'intake') p.wiring.intakeInModel = true; if (s2 === 'claw') p.wiring.clawInModel = true;
+    }
+    // the drive's wheels from the model: their size
+    const wheels = info.list.filter(q => RobotModels.linkOf(p, q) === 'drive' && q.guess && q.guess.what === 'wheel' && q.guess.diam);
+    if (wheels.length >= 2 && !p.wheelDiamSet) { const d = wheels.map(q => q.guess.diam).sort((a, b) => b - a)[0]; p.wheelDiam = d; any = true; }
+    return any;
+  }
   function openPartsView(p) {
     const info = RobotModels.pieces(p); if (!info) return;
     stopPreview();
@@ -7645,6 +7875,7 @@ const RobotModels = (() => {
     canvas.addEventListener('pointermove', (ev) => { if (ev.buttons) return; const k = pick(ev); if (k !== hover) { hover = k; paint(); canvas.style.cursor = k ? 'pointer' : 'grab'; } });
     canvas.addEventListener('pointerup', (ev) => {
       if (!down || down.b !== 0 || Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 4) { down = null; return; } down = null;
+      if (picking) return;
       const k = pick(ev); selGroup = null;
       if (ev.shiftKey || ev.ctrlKey || ev.metaKey) { if (k) { sel.has(k) ? sel.delete(k) : sel.add(k); } } else sel = new Set(k ? [k] : []);
       update();
@@ -7710,11 +7941,13 @@ const RobotModels = (() => {
         ${round.length ? `<label class="chk pvSpin"><input type="checkbox" id="pvSpin" ${spinning.length === round.length ? 'checked' : ''}> ${round.length === ps.length ? 'Spins' : `The ${round.length} round piece${round.length > 1 ? 's' : ''} spin`} with ${eff.size === 1 && [...eff][0] ? esc(linkLabel(p, [...eff][0])) : 'what it\'s tagged as'}</label>` : ''}
         ${wheel && [...eff].includes('drive') && Math.abs(wheel.guess.diam - p.wheelDiam) > 0.01 ? `<button class="btn" id="pvWheel">Set the drive wheels to ${wheel.guess.diam}" (now ${p.wheelDiam}")</button>` : ''}
         ${motorSection(ps, eff.size === 1 ? [...eff][0] : (ps.length ? RobotModels.linkOf(p, ps[0]) : ''))}
+        ${rigSection(ps, eff.size === 1 ? [...eff][0] : '')}
         <div class="note pvFoot">${selGroup ? 'Tags on single pieces override the group.' : 'Shift-click to add pieces. Tag a whole group from the list.'}</div>`;
       $('#pvLink').onchange = (e) => { if (e.target.value !== '__mixed') setLink(e.target.value); };
       if ($('#pvSpin')) $('#pvSpin').onchange = (e) => { for (const q of round) { T.pieces[q.key] = Object.assign(T.pieces[q.key] || {}, { spin: e.target.checked }); } changed(); };
       if ($('#pvWheel')) $('#pvWheel').onclick = () => { p.wheelDiam = wheel.guess.diam; changed(); };
       wireMotorSection(ps, eff.size === 1 ? [...eff][0] : (ps.length ? RobotModels.linkOf(p, ps[0]) : ''));
+      wireRigSection(ps, eff.size === 1 ? [...eff][0] : '');
     }
     // ---- motors added in the Parts view: the model may not show them, but the robot has them
     function portsUsed() {
@@ -7789,6 +8022,8 @@ const RobotModels = (() => {
         let axis = ref ? ref.round : 'x';
         if (ref) { const k = 'xyz'.indexOf(axis), off = (ref.size[k] / 2 + 32) / 1000; const v = [0, 0, 0]; v[k] = at.getComponent(k) < 0 ? -off : off; at.add(new THREE.Vector3(...v)); }
         T.motors = (T.motors || []).filter(m => m.port !== port).concat([{ port, type, cart, axis, at: [at.x, at.y, at.z].map(x => Math.round(x * 10000) / 10000) }]);
+        // the motor sits on the gear it turns: that gear's axle is the axle the part turns on (unless already set)
+        if (round && /^part:/.test(link)) { const id = link.slice(5); T.pivots = T.pivots || {}; if (!T.pivots[id] && !RobotModels.pivotOf(p, info, link)) T.pivots[id] = { at: [round.center.x, round.center.y, round.center.z].map(x => Math.round(x * 10000) / 10000), axis: round.round, pose: 'down' }; }
         addingMotor = false; markInModel(link); changed();
       };
     }
@@ -7799,6 +8034,60 @@ const RobotModels = (() => {
       else if (/^part:/.test(link)) { const pt = (p.parts || []).find(q => q.id === link.slice(5)); if (pt) { if (pt.kind === 'arm') pt.port = ''; else pt.ports = drop(pt.ports); } }
       T.motors = (T.motors || []).filter(m => m.port !== port);
     }
+    // ---- how a lift / arm / motor part moves its pieces, with a slider to try it here
+    let picking = null, tryVal = 0, tryLink = null;
+    const rest = new Map(); for (const [k, m] of pieceMesh) rest.set(k, m.matrix.clone());
+    function applyTry() {
+      for (const [k, m] of pieceMesh) m.matrix.copy(rest.get(k));
+      if (tryLink && tryVal) {
+        const rig = RobotModels.buildRig(p, info, tryLink);
+        if (rig) {
+          const pt = rig.pt, full = pt.kind === 'lift' ? liftSpec(pt).angle : pt.kind === 'arm' ? (+pt.deploy || 90) : 360;
+          const st = (rig.pose === 'up' && pt.kind === 'lift' ? full * (1 - tryVal) : full * tryVal);
+          const dl = RobotModels.rigDelta(p, rig, st), mats = RobotModels.rigPose(rig, dl.deg, dl.slide);
+          for (const [k, M] of mats) { const m = pieceMesh.get(k); if (m) m.matrix.copy(M).multiply(rest.get(k)); }
+        }
+      }
+      dirty = true;
+    }
+    function rigSection(ps, link) {
+      const kind = RobotModels.rigKind(p, link); if (!kind || !ps.length) return '';
+      const pt = (p.parts || []).find(q => q.id === link.slice(5)), pv = RobotModels.pivotOf(p, info, link), rig = RobotModels.buildRig(p, info, link);
+      const roles = rig ? ps.map(q => (rig.roles.get(q.key) || {}).role).filter(Boolean) : [];
+      const count = rig ? [...rig.roles.values()].filter(r => r.role !== 'still').length : 0;
+      const roleCounts = {}; roles.forEach(r => roleCounts[r] = (roleCounts[r] || 0) + 1);
+      const ownRoles = new Set(ps.map(q => (T.pieces[q.key] || {}).role || ''));
+      const roleOpts = pt.kind === 'lift' && liftSpec(pt).type !== 'elevator' ? ['still', 'bar1', ...(liftSpec(pt).type === 'dr4b' ? ['bar2'] : []), 'top', 'rigid'] : ['still'];
+      return `<div class="pvMotors"><div class="pvLab">How ${esc(pt.name || 'it')} moves</div>
+        ${pv ? `<div class="note">${pv.auto ? '✓ Found the axle it turns on by itself.' : 'Turns on the axle you picked.'} ${count} piece${count === 1 ? '' : 's'} move with it.</div>`
+          : `<div class="note">The simulator couldn't find the axle it turns on. Pick it: click the gear or the joint it swings on.</div>`}
+        <button class="btn" id="pvPick">${picking ? 'Click the axle on the model… (Esc to cancel)' : pv ? (pv.auto ? 'Wrong axle? Pick it yourself' : 'Pick the axle again') : '🎯 Pick the axle'}</button>
+        ${pv && !pv.auto ? `<button class="btn" id="pvAutoPivot">Find the axle by itself again</button>` : ''}
+        ${pt.kind === 'lift' ? `<label class="pvLab">In the model, the lift is</label><select id="pvPose"><option value="down" ${(pv && pv.pose) !== 'up' ? 'selected' : ''}>all the way down</option><option value="up" ${(pv && pv.pose) === 'up' ? 'selected' : ''}>all the way up</option></select>` : ''}
+        ${rig ? `<label class="pvLab">Try it</label><input type="range" id="pvTry" min="0" max="100" value="${Math.round((tryLink === link ? tryVal : 0) * 100)}">` : ''}
+        ${rig && ps.length ? `<label class="pvLab">${ps.length > 1 ? 'These pieces' : 'This piece'}: ${roles.length ? Object.entries(roleCounts).map(([r, n]) => (ps.length > 1 ? n + ' ' : '') + RobotModels.ROLE_NAMES[r === 'slide' ? 'top' : r]?.toLowerCase()).join(', ') : ''}</label>
+          <select id="pvRole"><option value="" ${ownRoles.size === 1 && ownRoles.has('') ? 'selected' : ''}>Let the simulator decide</option>${roleOpts.map(r => `<option value="${r}" ${ownRoles.size === 1 && ownRoles.has(r) ? 'selected' : ''}>${RobotModels.ROLE_NAMES[r]}</option>`).join('')}</select>` : ''}
+      </div>`;
+    }
+    function wireRigSection(ps, link) {
+      if (!$('#pvPick')) return;
+      const pt = (p.parts || []).find(q => q.id === link.slice(5));
+      $('#pvPick').onclick = () => { picking = picking ? null : pt.id; renderPanel(); canvas.style.cursor = picking ? 'crosshair' : 'grab'; };
+      if ($('#pvAutoPivot')) $('#pvAutoPivot').onclick = () => { T.pivots = T.pivots || {}; const pose = (T.pivots[pt.id] || {}).pose; delete T.pivots[pt.id]; if (pose === 'up') T.pivots[pt.id] = Object.assign({}, RobotModels.pivotOf(p, info, link) || {}, { pose, auto: true }); changed(); };
+      if ($('#pvPose')) $('#pvPose').onchange = (e) => { T.pivots = T.pivots || {}; const cur = RobotModels.pivotOf(p, info, link); if (cur) { T.pivots[pt.id] = Object.assign({}, cur, { pose: e.target.value }); } changed(); };
+      if ($('#pvTry')) $('#pvTry').oninput = (e) => { tryLink = link; tryVal = +e.target.value / 100; applyTry(); };
+      if ($('#pvRole')) $('#pvRole').onchange = (e) => { for (const q of ps) { T.pieces[q.key] = Object.assign(T.pieces[q.key] || {}, { role: e.target.value }); if (!e.target.value) delete T.pieces[q.key].role; if (!Object.keys(T.pieces[q.key]).length) delete T.pieces[q.key]; } changed(); applyTry(); };
+    }
+    // picking an axle: a round piece gives its centre and axle; anything else, the point clicked and a left-right axle
+    canvas.addEventListener('pointerup', (ev) => {
+      if (!picking) return;
+      const r = canvas.getBoundingClientRect(); ndc.set((ev.clientX - r.left) / r.width * 2 - 1, -(ev.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, cam);
+      const hit = ray.intersectObjects([...pieceMesh.values()], false)[0]; if (!hit) return;
+      const q = info.byKey.get(hit.object.userData.key), at = q.round ? q.center : hit.point;
+      T.pivots = T.pivots || {}; const pose = (T.pivots[picking] || {}).pose;
+      T.pivots[picking] = { at: [at.x, at.y, at.z].map(x => Math.round(x * 10000) / 10000), axis: q.round || 'x', pose: pose || 'down' };
+      picking = null; canvas.style.cursor = 'grab'; changed(); applyTry();
+    }, true);
     function renderLegend() {
       const used = new Set(info.list.map(q => RobotModels.linkOf(p, q)).filter(l => l && l !== 'none'));
       $('#pvLegend').innerHTML = colorsOn() && used.size ? [...used].map(l => `<span><i style="background:#${(linkColor(p, l) || 0x888888).toString(16).padStart(6, '0')}"></i>${esc(linkLabel(p, l))}</span>`).join('') : '';
@@ -7814,18 +8103,10 @@ const RobotModels = (() => {
     }
     function changed() { saveCustomRobots(); if (SIM.preset.id === p.id) { SIM.preset = p; setRobot(p.id); } update(); }
     $('#pvColors').onchange = () => { renderLegend(); paint(); };
-    $('#pvSuggest').onclick = () => {
-      for (const g of info.groups) {
-        if (T.groups[g.name]) continue; let s2 = RobotModels.groupSuggest(g.name); if (!s2) continue;
-        if (s2 === 'intake' && !p.intake) p.intake = true; if (s2 === 'claw' && !p.claw) p.claw = true;
-        if (/^kind:/.test(s2)) { const kind = s2.slice(5), same = (p.parts || []).find(q => q.kind === kind && (q.name || '') === g.name); s2 = same ? 'part:' + same.id : newPart(kind, g.name); }
-        T.groups[g.name] = s2; if (s2 !== 'none') markInModel(s2);
-      }
-      changed();
-    };
+    $('#pvSuggest').onclick = () => { autoTagModel(p); changed(); };
     $('#pvClear').onclick = async () => { if (!(await ask({ title: 'Clear all tags', message: 'Remove every tag from this model? Parts you made stay in the robot settings.', ok: 'Clear', danger: true }))) return; p.modelTags = { groups: {}, pieces: {} }; Object.assign(T, p.modelTags); p.modelTags = T; T.groups = {}; T.pieces = {}; changed(); };
     const close = () => { alive = false; controls.dispose(); bg.remove(); document.removeEventListener('keydown', onKey); renderRobotModal(); $('#robotModal').classList.add('open'); };
-    const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('#askModal.open')) close(); };
+    const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('#askModal.open')) { if (picking) { picking = null; canvas.style.cursor = 'grab'; renderPanel(); return; } close(); } };
     document.addEventListener('keydown', onKey);
     $('#pvDone').onclick = close;
     update();
@@ -7854,6 +8135,8 @@ const RobotModels = (() => {
         const r = await RobotModels.add(p.id, f);
         p.model = { file: r.file, bytes: r.bytes, units: r.units, yaw: 0, zUp: false };
         if (/^My Robot( copy)*$/.test(p.name)) p.name = f.name.replace(/\.glb$/i, '').replace(/[_-]+/g, ' ').slice(0, 40);
+        delete p.modelTags; await modelChanged(p);
+        if (autoTagModel(p)) log('info', `Read the model: ${modelTagSummary(p)} Open Robot → Edit robots → Parts view to check or change what it found.`);
         log('info', `Robot model "${r.file}" added: units look like ${RobotModels.UNIT_NAMES[r.units]}. Check the size and that the arrow points at the front.`);
         await modelChanged(p);
       } catch (err) {
@@ -8648,7 +8931,7 @@ const RobotModels = (() => {
 
   // ------------------------------------------------------------ lessons
   const LS_LESSONS = 'rrsim.lessons.v1';
-  const lessonState = Object.assign({ last: null, tried: {}, track: 'vexcode' }, load(LS_LESSONS, {}));
+  const lessonState = Object.assign({ last: null, tried: {}, track: 'vexcode<br><br><i>The simulator is close to a real robot, not the same: use it to plan and test your route, then tune your code on the real robot.</i>' }, load(LS_LESSONS, {}));
   const saveLessons = () => save(LS_LESSONS, lessonState);
   const trackList = (t) => Lessons.LIST.filter(x => x.track === t);
   const trackName = (t) => (Lessons.TRACKS.find(x => x.id === t) || {}).name || t;
