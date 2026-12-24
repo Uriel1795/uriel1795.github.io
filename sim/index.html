@@ -436,6 +436,23 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
 .rform legend { color: var(--accent); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; padding: 0 6px; }
 .rrow { display: grid; grid-template-columns: 1fr 120px; gap: 8px; align-items: center; margin-top: 6px; font-size: 12.5px; }
 .rrow label { color: var(--muted); } .rrow.sub label { padding-left: 14px; }
+.rrow .chk { display: flex; align-items: center; gap: 6px; }
+.rrow.inModel .note { grid-column: 1 / 3; padding-left: 14px; margin-top: -4px; }
+.rform fieldset.partsSet { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; align-content: start; }
+.partsSet legend { grid-column: 1 / -1; }
+.partsSet > .note, .partAdd { grid-column: 1 / -1; }
+.partCard { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px 10px; background: var(--panel2); }
+.partHead { display: flex; align-items: center; gap: 8px; }
+.partHead input { flex: 1; min-width: 0; height: 28px; border-radius: 6px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 0 8px; font-size: 13px; font-weight: 600; }
+.partCard .rrow input, .partCard .rrow select { background: var(--bg); }
+.partKind { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--accent); font-weight: 600; }
+.partRm { width: 26px; height: 26px; padding: 0; }
+.partCard .note.sub { padding-left: 14px; margin-top: 6px; font-size: 11.5px; }
+.liftBar { display: inline-block; width: 60px; height: 7px; border-radius: 4px; background: var(--line2); vertical-align: middle; overflow: hidden; }
+.liftBar i { display: block; height: 100%; background: var(--accent); }
+.warnTxt { color: #f59e0b; }
+.partAdd { display: flex; gap: 6px; flex-wrap: wrap; }
+.partAdd .btn { width: auto; padding: 0 12px; height: 28px; }
 .rrow input, .rrow select { width: 100%; height: 28px; border-radius: 6px; border: 1px solid var(--line2); background: var(--panel2); padding: 0 8px; font-size: 13px; }
 .rrow input[type=checkbox] { width: 18px; height: 18px; justify-self: start; }
 .rrow input[type=color] { padding: 2px; }
@@ -1592,7 +1609,7 @@ function newRobot() {
 function resetWorld() {
   SIM.field = buildField();
   SIM.robot = newRobot();
-  SIM.motors = {}; SIM.adi = {}; SIM.devices = []; SIM.roles = { L: [], R: [], intake: [], claw: null, fwdTracker: null, sideTracker: null, src: { L: [], R: [] } };
+  SIM.motors = {}; SIM.adi = {}; SIM.devices = []; SIM.lifts = {}; SIM.roles = { L: [], R: [], intake: [], claw: null, fwdTracker: null, sideTracker: null, src: { L: [], R: [] }, lift: {}, other: {} };
   SIM.t = 0; SIM.trail = []; SIM.graph = [];
   SIM.match.phase = 'idle'; SIM.match.startT = null;
   SIM.input.prevButtons = {};
@@ -1624,11 +1641,100 @@ function phys(port) {
   return SIM.motors[port];
 }
 
+// ------------------------------------------------- parts and wiring set on the robot
+// A robot can say what is plugged in where: drive / intake ports, the claw's 3-wire port, and any number of
+// lifts, other motors, pistons and sensors. When it does, the simulator follows those ports instead of the
+// names in the code, and the Terminal says where the code doesn't match the robot.
+// Ports are written like "1, 2, -3": a minus sign means that motor is mounted the other way round
+// (it has to be reversed in the code to turn the same way as the others).
+function parsePorts(s) {
+  const out = [];
+  for (const t of String(s == null ? '' : s).split(/[\s,;]+/)) {
+    if (!t) continue; const n = parseInt(t.replace(/^-?port/i, m => m.startsWith('-') ? '-' : ''), 10);
+    if (Number.isFinite(n) && Math.abs(n) >= 1 && Math.abs(n) <= 21 && !out.some(o => o.port === Math.abs(n))) out.push({ port: Math.abs(n), rev: n < 0 });
+  }
+  return out;
+}
+const adiPort = (v) => { const c = String(v == null ? '' : v).trim().toUpperCase(); return /^[A-H]$/.test(c) ? c : ''; };
+const wiringOf = (p) => (p && p.wiring) || {};
+const partsOf = (p) => (p && Array.isArray(p.parts) ? p.parts : []);
+const hasDriveWiring = (p) => parsePorts(wiringOf(p).left).length > 0 && parsePorts(wiringOf(p).right).length > 0;
+const PART_KINDS = {
+  lift: 'Lift', motor: 'Motor', piston: 'Piston', sensor: 'Sensor',
+};
+const SENSOR_TYPES = {
+  inertial: { name: 'Inertial', smart: true }, distance: { name: 'Distance', smart: true, mount: true }, optical: { name: 'Optical', smart: true, mount: true },
+  rotation: { name: 'Rotation', smart: true }, gps: { name: 'GPS', smart: true }, limit: { name: 'Limit switch', adi: true }, bumper: { name: 'Bumper', adi: true, mount: true },
+  pot: { name: 'Potentiometer', adi: true },
+};
+// 5.5 W motors: a fixed 200 rpm, half the power of an 11 W motor, so they take about twice as long to get up to speed
+const motorRpm = (type, cart) => type === '5.5' ? 200 : (+cart || 200);
+const motorLag = (type) => type === '5.5' ? 2 : 1;
+// Lift types. A four-bar (or an arm) and a double reverse four-bar (DR4B) are bars that swing up from a starting
+// angle, so their height goes with the sine of the bar angle: fast in the middle, slow near the top and bottom.
+// A DR4B is two four-bars stacked, the top one turning the opposite way, so it rises straight up at twice the
+// height of one stage. An elevator (cascade / linear slide) rises the same amount for every degree the motor turns.
+const LIFT_TYPES = { fourbar: 'Four-bar / arm', dr4b: 'Double reverse four-bar (DR4B)', elevator: 'Elevator / linear slides' };
+function liftSpec(pt) {
+  const mt = +pt.motorTeeth || 12, lt = +pt.liftTeeth || 60, type = LIFT_TYPES[pt.type] ? pt.type : 'fourbar';
+  return { type, angle: Math.max(5, +pt.angle || 90), start: pt.start === '' || pt.start == null ? (type === 'elevator' ? 0 : -45) : +pt.start, ratio: Math.max(0.05, lt / mt),
+    top: +pt.topHeight || 0, down: +pt.downHeight || 0, side: pt.side || 'inside', width: (+pt.width || 6) * IN };
+}
+function liftState(id) { SIM.lifts = SIM.lifts || {}; return SIM.lifts[id] || (SIM.lifts[id] = { deg: 0, v: 0, stalled: false }); }
+// how far up the lift is, 0 (bottom) to 1 (top), in height, for a bar angle `deg` above its starting angle
+function liftHeightFrac(sp, deg) {
+  const f = Math.max(0, Math.min(1, deg / sp.angle));
+  if (sp.type === 'elevator') return f;
+  const R = Math.PI / 180, a0 = sp.start * R, a1 = (sp.start + sp.angle) * R, d = Math.sin(a1) - Math.sin(a0);
+  if (Math.abs(d) < 0.05) return f;   // bars that end about as high as they start: fall back to a straight line
+  return Math.max(0, Math.min(1, (Math.sin(a0 + f * sp.angle * R) - Math.sin(a0)) / d));
+}
+function liftFrac(pt) { const sp = liftSpec(pt); return liftHeightFrac(sp, liftState(pt.id).deg); }
+function liftHeights(p, pt) { const sp = liftSpec(pt), robotH = (p.modelHeight || p.height || 14) * IN, down = sp.down ? sp.down * IN : robotH; return { down, top: Math.max(sp.top * IN, down) }; }
+// height of the top of a lift above the floor (mm)
+function liftTopHeight(p, pt) { const h = liftHeights(p, pt); return h.down + (h.top - h.down) * liftFrac(pt); }
+function partByPort(port, kinds) { // smart port number or 3-wire letter
+  for (const pt of partsOf(SIM.preset)) {
+    if (kinds && !kinds.includes(pt.kind)) continue;
+    if (pt.kind === 'piston' && adiPort(pt.port) && adiPort(pt.port) === String(port).toUpperCase()) return pt;
+    if (pt.kind === 'sensor') { const T = SENSOR_TYPES[pt.sensor] || {}; if (T.adi ? adiPort(pt.port) === String(port).toUpperCase() : parsePorts(pt.port).some(x => x.port === +port)) return pt; }
+    if ((pt.kind === 'lift' || pt.kind === 'motor') && parsePorts(pt.ports).some(x => x.port === +port)) return pt;
+  }
+  return null;
+}
+function sensorMount(port, kind, fallback) { const pt = partByPort(port, ['sensor']); return pt && pt.sensor === kind && pt.side ? pt.side : fallback; }
+// is one side of the robot pressed against something (wall, Goal, Loader)?
+function sideTouching(side) {
+  const r = SIM.robot; if (!r || !SIM.field) return false;
+  const [dx, dy] = MECH_DIR[side] || MECH_DIR.front, hw = r.W / 2, hl = r.L / 2, pts = [];
+  for (let k = -4; k <= 4; k++) pts.push(toWorld(r, dx ? dx * (hw + 3) : k / 4 * hw * 0.9, dy ? dy * (hl + 3) : k / 4 * hl * 0.9));
+  return pts.some(c => Math.abs(c.x) > FIELD_HALF - 1 || Math.abs(c.y) > FIELD_HALF - 1
+    || SIM.field.goals.some(g => Math.hypot(c.x - g.x, c.y - g.y) < g.r)
+    || SIM.field.loaders.some(l => c.x > l.box.x0 && c.x < l.box.x1 && c.y > l.box.y0 && c.y < l.box.y1));
+}
+// value of a 3-wire input (limit switch, bumper) wired on the robot
+function adiInput(port) {
+  const pt = partByPort(port, ['sensor']); if (!pt) return 0;
+  const on = String(pt.on || '');
+  if (on.startsWith('lift:')) {
+    const [, id, end] = on.split(':'), lift = partsOf(SIM.preset).find(q => q.id === id); if (!lift) return 0;
+    const st = liftState(id), a = liftSpec(lift).angle;
+    return (end === 'top' ? st.deg >= a - 0.5 : st.deg <= 0.5) ? 1 : 0;
+  }
+  return sideTouching(pt.side || 'front') ? 1 : 0;
+}
+// angle a rotation sensor / potentiometer on a lift's axle reads (degrees), or null
+function sensorOnLift(port) {
+  const pt = partByPort(port, ['sensor']); if (!pt) return null;
+  const on = String(pt.on || ''); if (!on.startsWith('lift:')) return null;
+  return SIM.lifts && SIM.lifts[on.split(':')[1]] ? SIM.lifts[on.split(':')[1]].deg : 0;
+}
+
 // ------------------------------------------------- wiring read from the code
 // Every named device the student declares is registered (the compiler wraps declarations in __reg).
 // Drive sides come from drivetrain / smartdrive / JAR Drive objects, or from names (LeftFront, left_mg, LF, RB...).
 // The intake is any motor whose name contains intake / roller / conveyor; the claw is a digital output named claw / clamp / piston...
-SIM.devices = []; SIM.roles = { L: [], R: [], intake: [], claw: null, fwdTracker: null, sideTracker: null };
+SIM.devices = []; SIM.roles = { L: [], R: [], intake: [], claw: null, fwdTracker: null, sideTracker: null, lift: {}, other: {} };
 function nameTokens(n) { return String(n).replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toLowerCase().split(/_+/).filter(Boolean); }
 function sideFromName(n) {
   const t = nameTokens(n);
@@ -1682,21 +1788,40 @@ function assignRoles() {
       else if (side == null && /side|horiz|lateral|perp|strafe|x ?track/.test(t)) side = rot.port;
     }
   }
-  const armPort = SIM.preset.toggleArm && SIM.preset.toggleArm.port != null ? String(SIM.preset.toggleArm.port).toUpperCase() : null;
+  const P = SIM.preset, W = wiringOf(P), parts = partsOf(P);
+  const armPort = P.toggleArm && P.toggleArm.port != null ? String(P.toggleArm.port).toUpperCase() : null;
   if (armPort) for (let i = adis.length - 1; i >= 0; i--) if (adis[i].port === armPort) adis.splice(i, 1);
+  // 3-wire ports the robot uses for pistons and sensors are not the claw
+  for (const pt of parts) { const a = adiPort(pt.port); if (a) for (let i = adis.length - 1; i >= 0; i--) if (adis[i].port === a) adis.splice(i, 1); }
   const named = adis.find(a => /claw|clamp|grab|grip|piston|pneum|mogo|mech|clench/i.test(a.name));
-  claw = named ? named.port : adis.length === 1 ? adis[0].port : null;
+  claw = adiPort(W.claw) || (named ? named.port : adis.length === 1 ? adis[0].port : null);
+  // ports set on the robot win over names in the code
+  if (hasDriveWiring(P)) {
+    L.clear(); R.clear(); parsePorts(W.left).forEach(x => L.add(x.port)); parsePorts(W.right).forEach(x => R.add(x.port));
+    src.L = ['robot settings']; src.R = ['robot settings'];
+  }
+  if (parsePorts(W.intake).length) { intake.clear(); parsePorts(W.intake).forEach(x => intake.add(x.port)); }
+  const lift = {}, other = {};
+  for (const pt of parts) {
+    if (pt.kind === 'lift' || pt.kind === 'motor') for (const x of parsePorts(pt.ports)) { (pt.kind === 'lift' ? lift : other)[x.port] = pt.id; L.delete(x.port); R.delete(x.port); intake.delete(x.port); }
+    if (pt.kind === 'sensor' && pt.sensor === 'rotation') { const n = (parsePorts(pt.port)[0] || {}).port; if (n && pt.on === 'fwd') fwd = n; if (n && pt.on === 'side') side = n; }
+  }
   for (const p of intake) { L.delete(p); R.delete(p); }
   if (armPort && /^\d+$/.test(armPort)) { const n = +armPort; L.delete(n); R.delete(n); intake.delete(n); }
-  SIM.roles = { L: [...L].sort((a, b) => a - b), R: [...R].sort((a, b) => a - b), intake: [...intake], claw, fwdTracker: fwd, sideTracker: side, src };
+  SIM.roles = { L: [...L].sort((a, b) => a - b), R: [...R].sort((a, b) => a - b), intake: [...intake], claw, fwdTracker: fwd, sideTracker: side, src, lift, other };
   for (const k in SIM.motors) applyRole(SIM.motors[k]);
   SIM.hooks.rolesChanged && SIM.hooks.rolesChanged();
 }
 function applyRole(m) {
-  const r = SIM.roles, p = SIM.preset;
+  const r = SIM.roles, p = SIM.preset, W = wiringOf(p);
   m.side = r.L.includes(m.port) ? 'L' : r.R.includes(m.port) ? 'R' : null;
-  m.role = m.side ? 'drive' : r.intake.includes(m.port) ? 'intake' : null;
-  if (m.side) m.maxRpm = p.cartridge;
+  const partId = (r.lift && r.lift[m.port]) || (r.other && r.other[m.port]) || null, part = partId ? partsOf(p).find(q => q.id === partId) : null;
+  m.role = m.side ? 'drive' : r.intake.includes(m.port) ? 'intake' : part ? part.kind : null;
+  m.part = part ? part.id : null; m.lag = 1;
+  // the motor's real speed comes from the robot (its cartridge / motor type) when the robot says, otherwise from the code
+  if (m.side) { m.maxRpm = W.driveMotor === '5.5' ? 200 : p.cartridge; m.lag = motorLag(W.driveMotor); }
+  else if (part) { m.maxRpm = motorRpm(part.motor, part.cart); m.lag = motorLag(part.motor); m.mount = (parsePorts(part.ports).find(x => x.port === m.port) || {}).rev ? -1 : 1; }
+  else if (m.role === 'intake' && parsePorts(W.intake).length) { m.maxRpm = motorRpm(W.intakeMotor, W.intakeCart); m.lag = motorLag(W.intakeMotor); }
   else if (m.declaredRpm) m.maxRpm = m.declaredRpm;
 }
 // a plain-language summary plus warnings, shown in the Terminal when a program starts
@@ -1734,7 +1859,88 @@ function wiringReport() {
     const o = d.obj; const g = o instanceof VexMotor ? o.gearRpm : o instanceof ProsMotor ? o.gearRpm : null;
     if (g && motorPortsOf(o).some(pt => r.L.includes(pt) || r.R.includes(pt)) && g !== p.cartridge && !(o instanceof VexMotorGroup)) { warn.push(`${d.name} is set to the ${g} rpm cartridge, but this robot's drive motors have ${p.cartridge} rpm cartridges — speeds and distances will be off.`); break; }
   }
+  robotWiringCheck(lines, warn);
   return { lines, warn };
+}
+// What the code declares, port by port
+function codeDevices() {
+  const motors = {}, adi = {}, smart = {};
+  const add = (map, key, v) => { if (!map[key]) map[key] = v; else if (!map[key].names.includes(v.names[0])) map[key].names.push(v.names[0]); };
+  for (const { name, obj } of SIM.devices) {
+    if (obj instanceof VexMotor || obj instanceof ProsMotor || obj instanceof VexMotorGroup) {
+      const gear = obj instanceof VexMotorGroup ? null : obj.gearRpm;
+      for (const m of motorRevOf(obj)) if (!motors[m.port] || !(obj instanceof VexMotorGroup)) { if (motors[m.port] && !(obj instanceof VexMotorGroup)) { add(motors, m.port, { names: [name] }); continue; } motors[m.port] = { names: [name], rev: m.rev, gear }; }
+      continue;
+    }
+    if (obj instanceof VexDigitalOut || obj instanceof ProsDigitalOut) add(adi, String(obj.port).toUpperCase(), { names: [name], type: 'out' });
+    else if (obj instanceof VexPot) add(adi, obj.port, { names: [name], type: 'pot' });
+    else if (obj instanceof VexDigitalIn) add(adi, obj.port, { names: [name], type: 'in' });
+    else {
+      const t = obj instanceof VexInertial || obj instanceof ProsImu ? 'inertial' : obj instanceof VexDistance || obj instanceof ProsDistance ? 'distance' : obj instanceof VexOptical ? 'optical' : obj instanceof ProsOptical ? 'optical'
+        : obj instanceof VexRotation || obj instanceof ProsRotation ? 'rotation' : obj instanceof VexGps || obj instanceof ProsGps ? 'gps' : null;
+      if (!t) continue;
+      const port = obj instanceof ProsOptical ? obj.o.port : obj instanceof ProsRotation ? obj.r.port : obj.port;
+      if (port) add(smart, +port, { names: [name], type: t });
+    }
+  }
+  return { motors, adi, smart };
+}
+// Compare the code with the parts and ports set on the robot (Robot → Edit robots → Parts and wiring)
+function robotWiringCheck(lines, warn) {
+  const p = SIM.preset, W = wiringOf(p), parts = partsOf(p);
+  const groups = [];   // motor groups the robot has: { what, ports: [{port, rev}], rpm }
+  if (hasDriveWiring(p)) {
+    const rpm = W.driveMotor === '5.5' ? 200 : p.cartridge;
+    groups.push({ what: 'left drive', ports: parsePorts(W.left), rpm, drive: true }, { what: 'right drive', ports: parsePorts(W.right), rpm, drive: true });
+  }
+  if (parsePorts(W.intake).length) groups.push({ what: 'intake', ports: parsePorts(W.intake), rpm: motorRpm(W.intakeMotor, W.intakeCart) });
+  for (const pt of parts) if (pt.kind === 'lift' || pt.kind === 'motor') groups.push({ what: (pt.name || PART_KINDS[pt.kind]).trim(), ports: parsePorts(pt.ports), rpm: motorRpm(pt.motor, pt.cart), five: pt.motor === '5.5' });
+  const adis = [];     // { what, port, type: 'out' | 'in' | 'pot' }
+  if (adiPort(W.claw)) adis.push({ what: 'claw', port: adiPort(W.claw), type: 'out' });
+  for (const pt of parts) {
+    if (pt.kind === 'piston' && adiPort(pt.port)) adis.push({ what: (pt.name || 'Piston').trim(), port: adiPort(pt.port), type: 'out' });
+    if (pt.kind === 'sensor' && SENSOR_TYPES[pt.sensor] && SENSOR_TYPES[pt.sensor].adi && adiPort(pt.port)) adis.push({ what: (pt.name || SENSOR_TYPES[pt.sensor].name).trim(), port: adiPort(pt.port), type: pt.sensor === 'pot' ? 'pot' : 'in' });
+  }
+  const smarts = parts.filter(pt => pt.kind === 'sensor' && SENSOR_TYPES[pt.sensor] && SENSOR_TYPES[pt.sensor].smart && parsePorts(pt.port).length)
+    .map(pt => ({ what: (pt.name || SENSOR_TYPES[pt.sensor].name).trim(), port: parsePorts(pt.port)[0].port, type: pt.sensor }));
+  if (!groups.length && !adis.length && !smarts.length) return;
+  const code = codeDevices(), P = (n) => 'PORT' + n, nm = (d) => d.names.join(' / ');
+  lines.push('Checked against this robot\'s parts and wiring:');
+  for (const g of groups) {
+    if (!g.ports.length) continue;
+    const found = g.ports.filter(x => code.motors[x.port]);
+    const missing = g.ports.filter(x => !code.motors[x.port]);
+    if (!g.drive) lines.push(`  ${g.what}: ${g.ports.map(x => P(x.port)).join(', ')}${found.length ? ' — ' + [...new Set(found.map(x => nm(code.motors[x.port])))].join(', ') : ''}`);
+    if (missing.length) warn.push(`This robot's ${g.what} has a motor on ${missing.map(x => P(x.port)).join(', ')}, but your code doesn't create a motor on ${missing.length > 1 ? 'those ports' : 'that port'}${found.length ? ` — the ${g.what} will be weaker` : ` — the ${g.what} won't move`}.`);
+    for (const x of found) { const d = code.motors[x.port]; if (d.gear && d.gear !== g.rpm) warn.push(`${nm(d)} (${P(x.port)}) is set to the ${d.gear} rpm cartridge in your code, but on this robot that motor ${g.five ? 'is a 5.5 W motor (always 200 rpm)' : `has a ${g.rpm} rpm cartridge`} — speeds and distances will be off.`); }
+    // motors geared together have to turn the same way: (reversed in the code) must match (mounted the other way)
+    if (!g.drive && found.length > 1) {
+      const turn = found.map(x => code.motors[x.port].rev !== x.rev);
+      if (!turn.every(t => t === turn[0])) warn.push(`The motors on the ${g.what} fight each other: ${found.map(x => `${nm(code.motors[x.port])} ${code.motors[x.port].rev ? 'is' : 'isn\'t'} reversed${x.rev ? ' (mounted the other way)' : ''}`).join(', ')}. Motors marked with a minus port in the robot settings are mounted the other way, so they need the opposite reversed setting.`);
+    }
+  }
+  for (const a of adis) {
+    const d = code.adi[a.port];
+    lines.push(`  ${a.what}: 3-wire ${a.port}${d ? ' — ' + nm(d) : ''}`);
+    if (!d) warn.push(`This robot's ${a.what} is plugged into 3-wire port ${a.port}, but your code doesn't create anything on ${a.port}.`);
+    else if (d.type !== a.type) warn.push(`${nm(d)} is on 3-wire port ${a.port}, where this robot has its ${a.what} — ${a.type === 'out' ? 'that needs a digital_out / pneumatics' : a.type === 'pot' ? 'that needs a pot / potV2 (potentiometer)' : 'that needs a limit / bumper (digital in)'}.`);
+  }
+  for (const sn of smarts) {
+    const d = code.smart[sn.port];
+    lines.push(`  ${sn.what}: ${P(sn.port)}${d ? ' — ' + nm(d) : ''}`);
+    if (!d && !code.motors[sn.port]) warn.push(`This robot has a ${SENSOR_TYPES[sn.type].name.toLowerCase()} sensor on ${P(sn.port)}, but your code doesn't create one there.`);
+    else if (d && d.type !== sn.type) warn.push(`${nm(d)} is a ${d.type} sensor on ${P(sn.port)}, but this robot has a ${SENSOR_TYPES[sn.type].name.toLowerCase()} sensor there.`);
+    else if (!d) warn.push(`${nm(code.motors[sn.port])} is a motor on ${P(sn.port)}, but this robot has a ${SENSOR_TYPES[sn.type].name.toLowerCase()} sensor there.`);
+  }
+  // with the whole robot wired up, anything else in the code is plugged into nothing
+  if (hasDriveWiring(p)) {
+    const used = new Set(groups.flatMap(g => g.ports.map(x => x.port)).concat(smarts.map(s => s.port)));
+    const arm = p.toggleArm && p.toggleArm.port != null ? String(p.toggleArm.port).toUpperCase() : '';
+    if (/^\d+$/.test(arm)) used.add(+arm);
+    for (const [port, d] of Object.entries(code.motors)) if (!used.has(+port)) warn.push(`Your code has ${nm(d)} on ${P(port)}, but nothing is plugged into ${P(port)} on this robot.`);
+    for (const [port, d] of Object.entries(code.smart)) if (!used.has(+port) && !(d.type === 'rotation' && (+port === SIM.roles.fwdTracker || +port === SIM.roles.sideTracker))) warn.push(`Your code has a ${d.type} sensor (${nm(d)}) on ${P(port)}, but this robot has nothing on ${P(port)}.`);
+    for (const [port, d] of Object.entries(code.adi)) if (!adis.some(a => a.port === port) && port !== arm) warn.push(`Your code uses 3-wire port ${port} (${nm(d)}), but nothing is plugged into ${port} on this robot.`);
+  }
 }
 
 function physAdi(port) { port = String(port).toUpperCase(); if (!SIM.adi[port]) SIM.adi[port] = { value: 0 }; return SIM.adi[port]; }
@@ -1778,12 +1984,13 @@ function motorTarget(m) {
 }
 function stepMotors(dt) {
   const r = SIM.robot, p = SIM.preset;
-  const sides = { L: [], R: [] };
+  const sides = { L: [], R: [] }, lifts = {};
   for (const k in SIM.motors) {
     const m = SIM.motors[k];
     const tg = motorTarget(m);
     if (m.side) { sides[m.side].push({ m, tg }); continue; }
-    const a = 1 - Math.exp(-dt / tg.tau);
+    if (m.role === 'lift' && m.part) { (lifts[m.part] = lifts[m.part] || []).push({ m, tg }); continue; }
+    const a = 1 - Math.exp(-dt / (tg.tau * (m.lag || 1)));
     m.vel += (tg.rpm - m.vel) * a;
     m.pos += m.vel * 6 * dt;
     m.temp += (Math.abs(m.vel) / m.maxRpm * 0.02 - (m.temp - 25) * 0.002) * dt * 10;
@@ -1796,7 +2003,7 @@ function stepMotors(dt) {
     // braking (brake / hold) shorts the motor windings and stops a drive much faster than the motors can
     // speed it up, so the robot's inertia counts for less while every motor on the side is braking
     const braking = arr.every(({ tg }) => tg.brake);
-    tgt /= arr.length; tau = tau / arr.length + (p.inertia != null ? p.inertia : 0.01 * (p.weight || 12)) * (braking ? 0.35 : 1);
+    tgt /= arr.length; tau = tau / arr.length + (p.inertia != null ? p.inertia : 0.01 * (p.weight || 12)) * (braking ? 0.35 : 1) * (arr[0].m.lag || 1);
     // a side needs every motor to push: missing motors = less power
     const expected = p.motorsPerSide; tgt *= Math.min(1, arr.length / expected) * 0.97;
     if (SIM.realistic) { const ph = realPhys(); if (ph.slowSide === s) tgt *= 1 - ph.sideDiff / 100; }
@@ -1806,6 +2013,28 @@ function stepMotors(dt) {
     for (const { m } of arr) {
       m.vel = r[key] * dir; m.pos += m.vel * 6 * dt;
       m.temp += (Math.abs(m.vel) / m.maxRpm * 0.03 - (m.temp - 25) * 0.002) * dt * 10;
+    }
+  }
+  // lifts: every motor on a lift is geared to it, so they turn together. A motor mounted the other way
+  // round (a minus port) goes up when it spins backward. The lift stops at the bottom and at the top.
+  for (const pt of partsOf(p)) {
+    if (pt.kind !== 'lift') continue;
+    const arr = lifts[pt.id] || [], st = liftState(pt.id), L = liftSpec(pt), expected = parsePorts(pt.ports).length || 1;
+    if (!arr.length) { st.v = 0; continue; }
+    let tgt = 0, tau = 0;
+    for (const { m, tg } of arr) { tgt += tg.rpm * (m.mount || 1); tau += tg.tau; }
+    tgt = tgt / arr.length * Math.min(1, arr.length / expected); tau = tau / arr.length * (arr[0].m.lag || 1) + 0.03;
+    // with Realistic physics, a lift nobody is holding up slowly sinks (use hold to keep it up)
+    const coasting = arr.every(({ m, tg }) => m.cmd.type === 'stop' && m.cmd.mode === 'coast');
+    if (SIM.realistic && coasting && st.deg > 0) tgt = -0.08 * arr[0].m.maxRpm;
+    st.v += (tgt - st.v) * (1 - Math.exp(-dt / tau));
+    st.deg += st.v * 6 * dt / L.ratio;
+    st.stalled = false;
+    if (st.deg <= 0 && st.v < 0) { st.deg = 0; st.stalled = tgt < -1; st.v = 0; }
+    if (st.deg >= L.angle && st.v > 0) { st.deg = L.angle; st.stalled = tgt > 1; st.v = 0; }
+    for (const { m } of arr) {
+      m.vel = st.v * (m.mount || 1); m.pos += m.vel * 6 * dt;
+      m.temp += ((st.stalled ? 0.06 : Math.abs(m.vel) / m.maxRpm * 0.02) - (m.temp - 25) * 0.002) * dt * 10;
     }
   }
 }
@@ -1897,6 +2126,12 @@ function toggleReachPoints(r) {
   for (const side in edges) if (sideHeight(p, side) >= TOGGLE_LOW) {
     const [[x0, y0], [x1, y1]] = edges[side];
     for (let k = 0; k <= 8; k++) pts.push(toWorld(r, x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8));
+  }
+  for (const pt of partsOf(p)) {
+    if (pt.kind !== 'lift') continue; const L = liftSpec(pt);
+    if (!SIDE_DIR[L.side] || liftTopHeight(p, pt) < TOGGLE_LOW) continue;
+    const [dx, dy] = SIDE_DIR[L.side];
+    for (let k = -2; k <= 2; k++) { const o = k / 2 * L.width / 2; pts.push(toWorld(r, dx ? dx * hw : o, dy ? dy * hl : o)); }
   }
   const arm = toggleArmState();
   if (arm && arm.up) {
@@ -2341,7 +2576,7 @@ class VexInertial {
 }
 class VexRotation {
   constructor(port, rev = false) { this.port = (port | 0) + 1; this.rev = !!rev; this.zero = 0; }
-  _raw() { const r = SIM.robot; if (this.port === SIM.roles.fwdTracker) return r.fwdTrack; if (this.port === SIM.roles.sideTracker) return r.sideTrack; return 0; }
+  _raw() { const r = SIM.robot; if (this.port === SIM.roles.fwdTracker) return r.fwdTrack; if (this.port === SIM.roles.sideTracker) return r.sideTrack; const l = sensorOnLift(this.port); return l != null ? l : 0; }
   position(u = 'deg') { return degTo((this._raw() - this.zero) * (this.rev ? -1 : 1), u); }
   angle(u = 'deg') { const d = ((this.position('deg') % 360) + 360) % 360; return degTo(d, u); }
   velocity() { return 0; }
@@ -2352,15 +2587,16 @@ class VexRotation {
 }
 class VexDistance {
   constructor(port) { this.port = (port | 0) + 1; }
-  objectDistance(u = 'mm') { const d = raycast(SIM.robot); return d >= 2000 ? 9999 : fromMm(d, u); }
-  isObjectDetected() { return raycast(SIM.robot) < 2000; }
+  _ray() { return raycast(SIM.robot, 2000, sensorMount(this.port, 'distance', (SIM.preset && SIM.preset.distanceMount) || 'front')); }
+  objectDistance(u = 'mm') { const d = this._ray(); return d >= 2000 ? 9999 : fromMm(d, u); }
+  isObjectDetected() { return this._ray() < 2000; }
   objectSize() { return 'medium'; } objectRawSize() { return 200; } objectVelocity() { return 0; } installed() { return true; }
 }
 const ELEMENT_HUE = { red: 2, blue: 220, yellow: 55, cup: 30 };
 const topKey = (st) => { const t = st.items[st.items.length - 1]; return t.kind === 'cup' ? 'cup' : t.hi; };
 class VexOptical {
   constructor(port) { this.port = (port | 0) + 1; this.light = false; }
-  _e() { return frontElement(SIM.robot, 70, (SIM.preset && SIM.preset.opticalMount) || 'front'); }
+  _e() { return frontElement(SIM.robot, 70, sensorMount(this.port, 'optical', (SIM.preset && SIM.preset.opticalMount) || 'front')); }
   hue() { const e = this._e(); return e ? ELEMENT_HUE[topKey(e)] : 0; }
   color() { const e = this._e(); return e ? ({ red: 'red', blue: 'blue', yellow: 'yellow', cup: 'white' })[topKey(e)] : 'black'; }
   brightness() { return this._e() ? 60 : 3; }
@@ -2380,7 +2616,22 @@ class VexDigitalOut {
   value() { return physAdi(this.port).value; }
   open() { this.set(true); } close() { this.set(false); }
 }
-class VexDigitalIn { constructor(port) { } value() { return 0; } pressing() { return false; } pressed() { } released() { } }
+// limit switches and bumpers read what the robot settings say they touch
+class VexDigitalIn {
+  constructor(port) { this.port = typeof port === 'number' ? String.fromCharCode(64 + port) : String((port && port.adi) || port || 'A').toUpperCase(); }
+  value() { return adiInput(this.port); } pressing() { return !!adiInput(this.port); } pressed() { } released() { }
+  get_value() { return adiInput(this.port); }
+  get_new_press() { const v = adiInput(this.port), was = this._was; this._was = v; return v && !was ? 1 : 0; }
+}
+// a potentiometer on a lift's axle reads the lift's angle (VEX pot: 0-250°, pot V2: 0-333°)
+class VexPot {
+  constructor(port, range = 250) { this.port = typeof port === 'number' ? String.fromCharCode(64 + port) : String((port && port.adi) || port || 'A').toUpperCase(); this.range = range; }
+  _deg() { const pt = partByPort(this.port, ['sensor']); const l = pt && String(pt.on || '').startsWith('lift:') ? (SIM.lifts && SIM.lifts[pt.on.split(':')[1]] || { deg: 0 }).deg : 0; return Math.max(0, Math.min(this.range, l + (+((pt || {}).offset) || 0))); }
+  angle(u = 'deg') { return u === 'pct' ? this._deg() / this.range * 100 : u === 'turns' || u === 'rev' ? this._deg() / 360 : this._deg(); }
+  value(u) { return u === 'pct' ? this.angle('pct') : Math.round(this._deg() / this.range * 4095); }
+  get_angle() { return this._deg(); } get_value() { return this.value(); } calibrate() { return this.value(); } get_value_calibrated() { return this.value(); }
+}
+class VexPotV2 extends VexPot { constructor(port) { super(port, 333); } }
 class VexColor {
   constructor(r, g, b) { if (typeof r === 'string') this.css = r; else if (typeof r === 'number' && g === undefined) this.css = colorToCss(r); else this.css = `rgb(${r | 0},${g | 0},${b | 0})`; }
   toString() { return this.css; }
@@ -2577,10 +2828,10 @@ class ProsController {
   rumble(p) { SIM.hooks.event && SIM.hooks.event(`Controller rumble "${p}"`); return 1; }
   is_connected() { return 1; } get_battery_level() { return 90; }
 }
-class ProsDistance { constructor(p) { } get() { const d = raycast(SIM.robot); return d >= 2000 ? 9999 : Math.round(d); } get_distance() { return this.get(); } get_confidence() { return 63; } get_object_size() { return 200; } get_object_velocity() { return 0; } }
+class ProsDistance { constructor(p) { this.port = Math.abs(p); } get() { const d = raycast(SIM.robot, 2000, sensorMount(this.port, 'distance', (SIM.preset && SIM.preset.distanceMount) || 'front')); return d >= 2000 ? 9999 : Math.round(d); } get_distance() { return this.get(); } get_confidence() { return 63; } get_object_size() { return 200; } get_object_velocity() { return 0; } }
 class ProsRotation { constructor(port, rev = false) { this.r = new VexRotation(Math.abs(port) - 1, rev || port < 0); } get_position() { return Math.round(this.r.position('deg') * 100); } get_angle() { return Math.round(this.r.angle('deg') * 100); } reset_position() { this.r.resetPosition(); return 1; } set_position(v) { this.r.setPosition(v / 100); return 1; } reset() { return this.reset_position(); } get_velocity() { return 0; } set_reversed(b) { this.r.setReversed(b); return 1; } }
 class ProsOptical { constructor(p) { this.o = new VexOptical(p - 1); } get_hue() { return this.o.hue(); } get_saturation() { return this.o.isNearObject() ? 0.9 : 0.1; } get_brightness() { return this.o.brightness() / 100; } get_proximity() { return this.o.isNearObject() ? 220 : 10; } set_led_pwm() { return 1; } }
-class ProsGps { constructor(p) { } get_position() { return { x: SIM.robot.x / 1000, y: SIM.robot.y / 1000 }; } get_position_x() { return SIM.robot.x / 1000; } get_position_y() { return SIM.robot.y / 1000; } get_heading() { return SIM.robot.h; } get_status() { return { x: SIM.robot.x / 1000, y: SIM.robot.y / 1000, yaw: SIM.robot.h }; } }
+class ProsGps { constructor(p) { this.port = Math.abs(p); } get_position() { return { x: SIM.robot.x / 1000, y: SIM.robot.y / 1000 }; } get_position_x() { return SIM.robot.x / 1000; } get_position_y() { return SIM.robot.y / 1000; } get_heading() { return SIM.robot.h; } get_status() { return { x: SIM.robot.x / 1000, y: SIM.robot.y / 1000, yaw: SIM.robot.h }; } }
 class ProsDigitalOut { constructor(port, init = false) { this.port = typeof port === 'string' ? port : String.fromCharCode(64 + (port | 0)); this.set_value(init); } set_value(v) { physAdi(this.port).value = v ? 1 : 0; return 1; } }
 class ProsPneumatics extends ProsDigitalOut { constructor(port, start = false) { super(port, start); this.state = !!start; } extend() { this.state = true; return this.set_value(true); } retract() { this.state = false; return this.set_value(false); } toggle() { this.state = !this.state; return this.set_value(this.state); } is_extended() { return this.state; } }
 class ProsTask extends VexTask { static delay(ms) { return simSleep(ms); } static delay_until(prev, ms) { return simSleep(ms); } static current() { return {}; } }
@@ -2879,7 +3130,7 @@ function makeRuntime(io) {
   for (const [k, v] of Object.entries(PROS_ANALOG)) { consts[k] = v; consts['E_CONTROLLER_' + k] = v; }
   for (const b of PROS_DIGITAL) { consts['DIGITAL_' + b] = PROS_BTN_KEY[b]; consts['E_CONTROLLER_DIGITAL_' + b] = PROS_BTN_KEY[b]; }
   consts.controller_analog_e_t = PROS_ANALOG; consts.controller_digital_e_t = {};
-  const adi = { DigitalOut: ProsDigitalOut, Pneumatics: ProsPneumatics, DigitalIn: VexDigitalIn, Port: ProsDigitalOut };
+  const adi = { DigitalOut: ProsDigitalOut, Pneumatics: ProsPneumatics, DigitalIn: VexDigitalIn, Port: ProsDigitalOut, Button: VexDigitalIn, Potentiometer: VexPot, AnalogIn: VexPot };
 
   const fns = {
     wait: (t, u = 'msec') => simSleep(toMs(t, u)),
@@ -2916,12 +3167,12 @@ function makeRuntime(io) {
   const classes = {
     motor: VexMotor, motor_group: VexMotorGroup, drivetrain: VexDrivetrain, smartdrive: VexSmartdrive, inertial: VexInertial,
     rotation: VexRotation, distance: VexDistance, optical: VexOptical, gps: VexGps, digital_out: VexDigitalOut, digital_in: VexDigitalIn,
-    pneumatics: VexDigitalOut, led: VexDigitalOut, bumper: VexDigitalIn, limit: VexDigitalIn,
+    pneumatics: VexDigitalOut, led: VexDigitalOut, bumper: VexDigitalIn, limit: VexDigitalIn, pot: VexPot, potV2: VexPotV2,
     brain: VexBrain, controller: VexController, competition: VexCompetition, timer: Timer, task: VexTask, thread: VexTask, color: VexColor,
     Drive: JarDrive, PID: PID,
     Motor: ProsMotor, MotorGroup: ProsMotorGroup, Imu: ProsImu, IMU: ProsImu, Controller: ProsController, Distance: ProsDistance, Rotation: ProsRotation,
     Optical: ProsOptical, Gps: ProsGps, Task: ProsTask, ADIDigitalOut: ProsDigitalOut, ADIPneumatics: ProsPneumatics,
-    DigitalOut: ProsDigitalOut, Pneumatics: ProsPneumatics, DigitalIn: VexDigitalIn,
+    DigitalOut: ProsDigitalOut, Pneumatics: ProsPneumatics, DigitalIn: VexDigitalIn, ADIDigitalIn: VexDigitalIn, ADIButton: VexDigitalIn, ADIPotentiometer: VexPot, Potentiometer: VexPot,
   };
   const all = Object.assign({}, consts, PORTS_OBJ, fns, classes, { adi });
   return all;
@@ -5034,22 +5285,125 @@ const View3D = (() => {
       armMesh.position.set(side === 'left' ? -off : side === 'right' ? off : 0, y, side === 'front' ? -off : side === 'back' ? off : 0);
       armMesh.visible = false; robot.add(armMesh);
     }
+    const shapeKey = () => { const p = SIM.preset; return JSON.stringify([p.toggleArm || null, p.intake, p.intakeSide, p.intakeWidth, p.claw, p.clawSide, p.wiring || null, p.parts || null, p.motorsPerSide, p.cartridge]); };
+    // stand-ins for parts: drawn when the robot is drawn here, or when a student's model doesn't show them
+    let partUpd = [];
+    const SIDE_ROT = { front: 0, back: Math.PI, left: Math.PI / 2, right: -Math.PI / 2 };
+    const cartHex = (type, cart) => type === '5.5' ? 0x8a8f99 : +cart === 600 ? 0x2f6fd6 : +cart === 100 ? 0xd23a3a : 0x2fa84f;
+    function motorBox(type, cart, darkMat) {
+      const g = new THREE.Group(), s5 = type === '5.5';
+      const body = new THREE.Mesh(new THREE.BoxGeometry(s5 ? 0.04 : 0.05, s5 ? 0.04 : 0.05, s5 ? 0.05 : 0.065), darkMat); body.castShadow = true; g.add(body);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.03, 0.03), new THREE.MeshStandardMaterial({ color: cartHex(type, cart) })); cap.position.x = s5 ? 0.021 : 0.026; g.add(cap);
+      return g;
+    }
+    function addParts(p, W, L, wr, own, mats) {
+      partUpd = [];
+      const { chassisMat, darkMat, accent } = mats, Wn = p.wiring || {}, count = {};
+      const base = Math.max(wr + 0.2, (p.modelHeight || p.height || 14) * IN * M);
+      // where on the robot: a group turned so that its -z points out of that side
+      const place = (side, h) => {
+        const g = new THREE.Group(), n = count[side] = (count[side] || 0) + 1, k = (n % 2 ? 1 : -1) * Math.floor(n / 2) * 0.09;
+        if (side === 'inside') g.position.set(k, 0, -L * 0.05);
+        else { g.rotation.y = SIDE_ROT[side] || 0; const out = (side === 'left' || side === 'right' ? W : L) / 2 - 0.035; g.position.set(side === 'left' ? -out : side === 'right' ? out : 0, 0, side === 'front' ? -out : side === 'back' ? out : 0); g.translateX(k); }
+        robot.add(g); return g;
+      };
+      for (const pt of p.parts || []) {
+        if (own && pt.inModel !== false) continue;
+        if (pt.kind === 'lift') {
+          const sp = liftSpec(pt), g = place(sp.side, 0), w = sp.side === 'inside' ? Math.min(W - 0.1, 0.25) : Math.min(sp.width * M, (sp.side === 'left' || sp.side === 'right' ? L : W) - 0.04);
+          const hs = liftHeights(p, pt), lo = Math.max(wr + 0.05, hs.down * M), top = Math.max(lo + 0.05, sp.top ? hs.top * M : lo + 8 * IN * M);
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, 0.03, 0.04), accent); bar.castShadow = true; g.add(bar);
+          parsePorts(pt.ports).forEach((x, i) => { const mo = motorBox(pt.motor, pt.cart, darkMat); mo.position.set((i % 2 ? 1 : -1) * (w / 2 + 0.035), wr + 0.04 + Math.floor(i / 2) * 0.06, 0); if (i % 2 === 0) mo.rotation.y = Math.PI; g.add(mo); });
+          if (sp.type === 'elevator') {
+            const postH = top - wr;
+            for (const sx of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.02, postH, 0.02), chassisMat); post.position.set(sx * w / 2, wr + postH / 2, 0); post.castShadow = true; g.add(post); }
+            partUpd.push(() => { bar.position.y = lo + (top - lo) * liftFrac(pt); });
+          } else {
+            // bars swing from `start` to `start + angle` degrees; one stage for a four-bar, two (the top one reversed) for a DR4B
+            const R = Math.PI / 180, a0 = sp.start * R, a1 = (sp.start + sp.angle) * R, stages = sp.type === 'dr4b' ? 2 : 1;
+            const dS = Math.abs(Math.sin(a1) - Math.sin(a0)) < 0.05 ? 1 : Math.sin(a1) - Math.sin(a0);
+            const len = Math.max(0.04, (top - lo) / (stages * dS)), pivotY = lo - stages * len * Math.sin(a0);
+            const bars = [];
+            for (const sx of [-1, 1]) for (let st = 0; st < stages; st++) for (const off of [0, 0.045]) {   // two parallel bars per side make each four-bar
+              const b = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, len), off ? chassisMat : accent); b.castShadow = true; g.add(b);
+              bars.push({ b, sx, st, off });
+            }
+            const towerH = Math.max(0.02, pivotY - wr + 0.06);
+            for (const sx of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.016, towerH, 0.016), chassisMat); post.position.set(sx * (w / 2 - 0.012), wr + towerH / 2, 0.01); post.castShadow = true; g.add(post); }
+            partUpd.push(() => {
+              const a = a0 + Math.max(0, Math.min(1, liftState(pt.id).deg / sp.angle)) * sp.angle * R, c = Math.cos(a), sn = Math.sin(a);
+              for (const { b, sx, st, off } of bars) {
+                // stage 1 swings out from the tower; stage 2 (DR4B) swings back so the top ends above the tower
+                const dir = st === 0 ? -1 : 1, y0 = pivotY + off + st * len * sn, z0 = st === 0 ? 0 : -len * c;
+                b.position.set(sx * (w / 2 + st * 0.016), y0 + len * sn / 2, z0 + dir * len * c / 2);
+                b.rotation.set(dir * a, 0, 0); b.rotation.x = st === 0 ? a : -a;
+              }
+              bar.position.set(0, pivotY + stages * len * sn + 0.02, stages === 2 ? 0 : -len * c);
+            });
+          }
+        } else if (pt.kind === 'motor') {
+          const g = place(pt.side || 'front'), mo = motorBox(pt.motor, pt.cart, darkMat); mo.rotation.y = Math.PI / 2; mo.position.y = wr + 0.06; g.add(mo);
+          const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.01, 18), accent); disc.rotation.x = Math.PI / 2; disc.position.set(0, wr + 0.06, -0.045); g.add(disc);
+          const mark = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.05, 0.012), chassisMat); mark.position.copy(disc.position); mark.position.z -= 0.004; g.add(mark);
+          const ports = parsePorts(pt.ports).map(x => x.port);
+          partUpd.push(() => { const m = ports.map(n => SIM.motors[n]).find(Boolean); if (m) mark.rotation.z = -m.pos * Math.PI / 180; });
+        } else if (pt.kind === 'piston') {
+          const g = place(pt.side || 'front'), y = wr + 0.08;
+          const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.09, 14), new THREE.MeshStandardMaterial({ color: 0xd9dde3, metalness: 0.7, roughness: 0.3 })); cyl.rotation.x = Math.PI / 2; cyl.position.set(0, y, 0.01); cyl.castShadow = true; g.add(cyl);
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.07, 10), chassisMat); rod.rotation.x = Math.PI / 2; rod.position.set(0, y, -0.03); g.add(rod);
+          const tip = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.02, 0.01), accent); tip.position.set(0, y, -0.065); g.add(tip);
+          const port = adiPort(pt.port);
+          partUpd.push((dt) => { const on = port && SIM.adi[port] && SIM.adi[port].value; const z = on ? -0.11 : -0.065; tip.position.z += (z - tip.position.z) * Math.min(1, dt * 14); rod.position.z = tip.position.z / 2 + 0.003; rod.scale.y = Math.max(0.3, -tip.position.z / 0.065); });
+        } else if (pt.kind === 'sensor') {
+          const g = place(pt.side && (SENSOR_TYPES[pt.sensor] || {}).mount ? pt.side : 'inside');
+          const box = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.03, 0.025), new THREE.MeshStandardMaterial({ color: 0xb3262b, roughness: 0.5 })); box.position.set(0, wr + 0.05, 0); box.castShadow = true; g.add(box);
+          const lens = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.012, 0.004), new THREE.MeshStandardMaterial({ color: 0x111111 })); lens.position.set(0, wr + 0.05, -0.014); g.add(lens);
+        }
+      }
+    }
     function buildRobot() {
-      robot.clear(); wheels = { L: [], R: [] }; bumperMats = []; roller = null; clawL = clawR = null; topPlate = null;
-      const p = SIM.preset, W = p.width * IN * M, L = p.length * IN * M, wr = p.wheelDiam * IN * M / 2;
-      // a student's own .glb replaces the drawn robot
+      robot.clear(); wheels = { L: [], R: [] }; bumperMats = []; roller = null; clawL = clawR = null; topPlate = null; partUpd = [];
+      const p = SIM.preset, W = p.width * IN * M, L = p.length * IN * M, wr = p.wheelDiam * IN * M / 2, Wn = p.wiring || {};
+      const chassisMat = new THREE.MeshStandardMaterial({ color: 0xc3c9d2, metalness: 0.9, roughness: 0.32 });  // aluminium C-channel
+      const darkMat = new THREE.MeshStandardMaterial({ color: 0x1c1f25, roughness: 0.55, metalness: 0.1 });
+      const accent = new THREE.MeshStandardMaterial({ color: new THREE.Color(p.color), roughness: 0.35, envMapIntensity: 0.6 });
+      const sideDims = (side) => side === 'left' || side === 'right' ? [L, W] : [W, L];
+      const drawDriveMotors = () => {
+        for (const sx of [-1, 1]) for (let i = 0; i < p.motorsPerSide; i++) {
+          const mo = motorBox(Wn.driveMotor, p.cartridge, darkMat); mo.position.set(sx * (W / 2 - 0.1), wr + 0.03, (i - (p.motorsPerSide - 1) / 2) * 0.1); if (sx < 0) mo.rotation.y = Math.PI; robot.add(mo);
+        }
+      };
+      const drawIntake = () => {
+        const [wA, lD] = sideDims(p.intakeSide), iw = p.intakeWidth > 0 ? Math.min(wA, p.intakeWidth * IN * M) : Math.max(0.05, wA - 2 * IN * M) * 0.95;
+        const ig = new THREE.Group(); ig.rotation.y = SIDE_ROT[p.intakeSide || 'front'] || 0; robot.add(ig);
+        const rollerGeo = new THREE.CylinderGeometry(0.022, 0.022, iw, 16); rollerGeo.rotateZ(Math.PI / 2);
+        roller = new THREE.Group(); roller.position.set(0, wr + 0.03, -lD / 2 - 0.02);
+        const rm = new THREE.Mesh(rollerGeo, new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.9 })); rm.castShadow = true; roller.add(rm);
+        for (let k = 0; k < 4; k++) { const flap = new THREE.Mesh(new THREE.BoxGeometry(iw * 0.97, 0.004, 0.03), new THREE.MeshStandardMaterial({ color: 0xcfd5de })); flap.rotation.x = k * Math.PI / 2; flap.translateY(0.03); roller.add(flap); }
+        ig.add(roller);
+        for (const sx of [-1, 1]) { const arm = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.04, 0.1), chassisMat); arm.position.set(sx * iw / 2, wr + 0.03, -lD / 2 + 0.02); ig.add(arm); }
+      };
+      const drawClaw = () => {
+        const [, lD] = sideDims(p.clawSide);
+        const cg = new THREE.Group(); cg.rotation.y = SIDE_ROT[p.clawSide || 'front'] || 0; robot.add(cg);
+        const fingerGeo = new THREE.BoxGeometry(0.012, 0.05, 0.08);
+        clawL = new THREE.Mesh(fingerGeo, accent); clawR = new THREE.Mesh(fingerGeo, accent);
+        clawL.position.set(-0.05, wr + 0.1, -lD / 2 + 0.01); clawR.position.set(0.05, wr + 0.1, -lD / 2 + 0.01); clawL.castShadow = clawR.castShadow = true; cg.add(clawL, clawR);
+      };
+      // a student's own .glb replaces the drawn robot; anything they say isn't in the model is drawn on top of it
       const own = deps.getRobotModel ? deps.getRobotModel(p) : null;
       if (own) {
         robot.add(makeBlob(W * 1.35, L * 1.35)); robot.add(own);
+        if (Wn.driveInModel === false) drawDriveMotors();
+        if (p.intake && Wn.intakeInModel === false) drawIntake();
+        if (p.claw && Wn.clawInModel === false) drawClaw();
+        addParts(p, W, L, wr, true, { chassisMat, darkMat, accent });
         addArm(p, W, L);
-        robotKey = p.id + '|' + (deps.getRobotImage(p.id) ? deps.getRobotImage(p.id).src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(p) : '') + '|' + (SIM.preset.height || '') + '|' + JSON.stringify([SIM.preset.toggleArm || null, SIM.preset.intake, SIM.preset.intakeSide, SIM.preset.intakeWidth, SIM.preset.claw, SIM.preset.clawSide]);
+        robotKey = p.id + '|' + (deps.getRobotImage(p.id) ? deps.getRobotImage(p.id).src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(p) : '') + '|' + (SIM.preset.height || '') + '|' + shapeKey();
         return;
       }
-      const chassisMat = new THREE.MeshStandardMaterial({ color: 0xc3c9d2, metalness: 0.9, roughness: 0.32 });  // aluminium C-channel
       const RB = (w, h, d, r = 0.004) => THREE.RoundedBoxGeometry ? new THREE.RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2, h / 2, d / 2) * 0.99) : new THREE.BoxGeometry(w, h, d);
       robot.add(makeBlob(W * 1.35, L * 1.35));
-      const darkMat = new THREE.MeshStandardMaterial({ color: 0x1c1f25, roughness: 0.55, metalness: 0.1 });
-      const accent = new THREE.MeshStandardMaterial({ color: new THREE.Color(p.color), roughness: 0.35, envMapIntensity: 0.6 });
       // drive rails (C-channel look)
       for (const sx of [-1, 1]) { const rail = new THREE.Mesh(RB(0.025, 0.05, L * 0.98, 0.004), chassisMat); rail.position.set(sx * (W / 2 - 0.05), wr + 0.005, 0); rail.castShadow = true; robot.add(rail); }
       const base = new THREE.Mesh(RB(W - 0.12, 0.012, L * 0.92, 0.004), chassisMat); base.position.y = wr * 0.8; base.castShadow = base.receiveShadow = true; robot.add(base);
@@ -5066,12 +5420,8 @@ const View3D = (() => {
         const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.031, wr * 1.6, 0.008), hubMat); wg.add(spoke);
         wheels[side].push(wg); robot.add(wg);
       }
-      // motors (cartridge colour)
-      const cartCol = p.cartridge === 600 ? 0x2f6fd6 : p.cartridge === 100 ? 0xd23a3a : 0x2fa84f;
-      for (const sx of [-1, 1]) for (let i = 0; i < p.motorsPerSide; i++) {
-        const mo = new THREE.Mesh(RB(0.05, 0.05, 0.065, 0.006), darkMat); mo.position.set(sx * (W / 2 - 0.1), wr + 0.03, (i - (p.motorsPerSide - 1) / 2) * 0.1); mo.castShadow = true; robot.add(mo);
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.03, 0.03), new THREE.MeshStandardMaterial({ color: cartCol })); cap.position.set(sx * 0.026, 0, 0); mo.add(cap);
-      }
+      // motors (cartridge colour; 5.5 W motors are smaller and gray)
+      drawDriveMotors();
       // brain + battery
       const brain = new THREE.Mesh(RB(0.11, 0.03, 0.08, 0.006), darkMat); brain.position.set(0, wr + 0.17, L * 0.18); brain.castShadow = true; robot.add(brain);
       const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.05), new THREE.MeshBasicMaterial({ color: 0x2a5d9e })); screen.rotation.x = -Math.PI / 2; screen.position.set(0, wr + 0.186, L * 0.18); robot.add(screen);
@@ -5085,33 +5435,15 @@ const View3D = (() => {
       else plateMat = accent;
       topPlate = new THREE.Mesh(img && img.complete && img.naturalWidth ? new THREE.BoxGeometry(W, 0.006, L) : new THREE.BoxGeometry(W - 0.14, 0.006, L * 0.45), plateMat);
       topPlate.position.set(0, topY, img && img.complete && img.naturalWidth ? 0 : -L * 0.05); topPlate.castShadow = true; robot.add(topPlate);
-      // intake roller (front = -z)
-      // intake roller and claw, each on its own side (built facing front = -z, then turned)
-      const SIDE_ROT = { front: 0, back: Math.PI, left: Math.PI / 2, right: -Math.PI / 2 };
-      const sideDims = (side) => side === 'left' || side === 'right' ? [L, W] : [W, L];
-      if (p.intake) {
-        const [wA, lD] = sideDims(p.intakeSide), acrIn = wA / (IN * M), iw = p.intakeWidth > 0 ? Math.min(wA, p.intakeWidth * IN * M) : Math.max(0.05, wA - 2 * IN * M) * 0.95;
-        const ig = new THREE.Group(); ig.rotation.y = SIDE_ROT[p.intakeSide || 'front'] || 0; robot.add(ig);
-        const rollerGeo = new THREE.CylinderGeometry(0.022, 0.022, iw, 16); rollerGeo.rotateZ(Math.PI / 2);
-        roller = new THREE.Group(); roller.position.set(0, wr + 0.03, -lD / 2 - 0.02);
-        const rm = new THREE.Mesh(rollerGeo, new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.9 })); rm.castShadow = true; roller.add(rm);
-        for (let k = 0; k < 4; k++) { const flap = new THREE.Mesh(new THREE.BoxGeometry(iw * 0.97, 0.004, 0.03), new THREE.MeshStandardMaterial({ color: 0xcfd5de })); flap.rotation.x = k * Math.PI / 2; flap.translateY(0.03); roller.add(flap); }
-        ig.add(roller);
-        for (const sx of [-1, 1]) { const arm = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.04, 0.1), chassisMat); arm.position.set(sx * iw / 2, wr + 0.03, -lD / 2 + 0.02); ig.add(arm); }
-      }
-      if (p.claw) {
-        const [, lD] = sideDims(p.clawSide);
-        const cg = new THREE.Group(); cg.rotation.y = SIDE_ROT[p.clawSide || 'front'] || 0; robot.add(cg);
-        const fingerGeo = new THREE.BoxGeometry(0.012, 0.05, 0.08);
-        clawL = new THREE.Mesh(fingerGeo, accent); clawR = new THREE.Mesh(fingerGeo, accent);
-        clawL.position.set(-0.05, wr + 0.1, -lD / 2 + 0.01); clawR.position.set(0.05, wr + 0.1, -lD / 2 + 0.01); clawL.castShadow = clawR.castShadow = true; cg.add(clawL, clawR);
-      }
+      if (p.intake) drawIntake();
+      if (p.claw) drawClaw();
+      addParts(p, W, L, wr, false, { chassisMat, darkMat, accent });
       // alliance bumpers
       for (const sx of [-1, 1]) { const bm = new THREE.MeshStandardMaterial({ color: COL.red, roughness: 0.7 }); bumperMats.push(bm); const b = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.035, L * 0.85), bm); b.position.set(sx * (W / 2 + 0.004), wr * 0.8 + 0.02, 0); robot.add(b); }
       // front arrow
       const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.06, 3), new THREE.MeshBasicMaterial({ color: 0xffffff })); arrow.rotation.x = -Math.PI / 2; arrow.position.set(0, topY + 0.01, -L * 0.32); robot.add(arrow);
       addArm(p, W, L);
-      robotKey = p.id + '|' + (img && img.complete && img.naturalWidth ? img.src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(p) : '') + '|' + (SIM.preset.height || '') + '|' + JSON.stringify([SIM.preset.toggleArm || null, SIM.preset.intake, SIM.preset.intakeSide, SIM.preset.intakeWidth, SIM.preset.claw, SIM.preset.clawSide]);
+      robotKey = p.id + '|' + (img && img.complete && img.naturalWidth ? img.src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(p) : '') + '|' + (SIM.preset.height || '') + '|' + shapeKey();
     }
 
     // trail
@@ -5162,7 +5494,7 @@ const View3D = (() => {
       const fld = F(); if (!fld) return;
       for (const m of cadGoals) m.visible = fld.goals.length > 0;
       if (goalsBuiltFor !== fld) { buildGoals(); buildStatic(); itemMeshes.forEach(m => elGroup.remove(m)); itemMeshes.clear(); stackBlobs.forEach(b => elGroup.remove(b)); stackBlobs.clear(); }
-      const img = deps.getRobotImage(SIM.preset.id); const key = SIM.preset.id + '|' + (img && img.complete && img.naturalWidth ? img.src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(SIM.preset) : '') + '|' + (SIM.preset.height || '') + '|' + JSON.stringify([SIM.preset.toggleArm || null, SIM.preset.intake, SIM.preset.intakeSide, SIM.preset.intakeWidth, SIM.preset.claw, SIM.preset.clawSide]);
+      const img = deps.getRobotImage(SIM.preset.id); const key = SIM.preset.id + '|' + (img && img.complete && img.naturalWidth ? img.src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(SIM.preset) : '') + '|' + (SIM.preset.height || '') + '|' + shapeKey();
       if (key !== robotKey) buildRobot();
       // robot pose
       const r = SIM.robot;
@@ -5175,6 +5507,7 @@ const View3D = (() => {
       const clawOn = SIM.roles && SIM.roles.claw && SIM.adi[SIM.roles.claw] && SIM.adi[SIM.roles.claw].value;
       if (clawL) { const tgt = clawOn ? 0.03 : 0.06; clawL.position.x += (-tgt - clawL.position.x) * Math.min(1, dt * 12); clawR.position.x += (tgt - clawR.position.x) * Math.min(1, dt * 12); }
       bumperMats.forEach(m => m.color.setHex(r.alliance === 'blue' ? COL.blue : COL.red));
+      for (const u of partUpd) u(dt);
       if (armMesh) { const st = typeof toggleArmState === 'function' ? toggleArmState() : null; armMesh.visible = !!(st && st.up); }
       // toggles
       for (const ct of cadToggles) { const t = fld.toggles.find(q => q.id === ct.id); if (t) ct.mesh.material.color.setHex(t.owner === 'red' ? COL.red : t.owner === 'blue' ? COL.blue : COL.yellow); }
@@ -6479,10 +6812,27 @@ const RobotModels = (() => {
       <tr><td>holding</td><td>${r.held.map(itemName).join(', ') || 'nothing'}</td></tr>
       <tr><td>in Midfield</td><td>${inMidfield(r) ? 'yes' : 'no'}</td></tr>
       <tr><td>Toggles</td><td>${SIM.field.toggles.map(t => `${t.id} ${t.owner || 'neutral'}`).join(' · ')}</td></tr>
-      <tr><td>claw (3-wire A)</td><td>${physAdiVal('A') ? 'closed' : 'open'}</td></tr></table>`;
+      ${SIM.preset.claw ? `<tr><td>claw (3-wire ${SIM.roles.claw || '—'})</td><td>${SIM.roles.claw && physAdiVal(SIM.roles.claw) ? 'closed' : 'open'}</td></tr>` : ''}</table>`;
+    // the parts set in the robot settings, live
+    const prow = (pt) => {
+      const nmx = esc(pt.name || (pt.kind === 'sensor' ? (SENSOR_TYPES[pt.sensor] || {}).name : PART_KINDS[pt.kind]));
+      if (pt.kind === 'lift') { const sp = liftSpec(pt), st = liftState(pt.id); return `<tr><td>${nmx}</td><td><span class="liftBar"><i style="width:${(liftFrac(pt) * 100).toFixed(0)}%"></i></span> ${st.deg.toFixed(0)}° of ${sp.angle}° · ${(liftTopHeight(SIM.preset, pt) / 25.4).toFixed(1)}" high${st.stalled ? ' · <span class="warnTxt">pushing against the end</span>' : ''}</td></tr>`; }
+      if (pt.kind === 'motor') { const m = parsePorts(pt.ports).map(x => SIM.motors[x.port]).find(Boolean); return `<tr><td>${nmx}</td><td>${m ? Math.round(m.vel) + ' rpm' : 'not in your code yet'}</td></tr>`; }
+      if (pt.kind === 'piston') { const a = adiPort(pt.port); return `<tr><td>${nmx}</td><td>${a ? (physAdiVal(a) ? 'out' : 'in') + ' (3-wire ' + a + ')' : 'no port set'}</td></tr>`; }
+      const T = SENSOR_TYPES[pt.sensor] || {}, port = T.adi ? adiPort(pt.port) : (parsePorts(pt.port)[0] || {}).port;
+      let v = '';
+      if (!port) v = 'no port set';
+      else if (pt.sensor === 'limit' || pt.sensor === 'bumper') v = adiInput(port) ? 'pressed' : 'released';
+      else if (pt.sensor === 'pot' || pt.sensor === 'rotation') { const l = pt.sensor === 'pot' ? new VexPot(port).get_angle() : sensorOnLift(port); v = l != null && String(pt.on || '').startsWith('lift:') ? l.toFixed(1) + '°' : pt.on === 'fwd' ? 'forward tracking wheel' : pt.on === 'side' ? 'sideways tracking wheel' : '—'; }
+      else if (pt.sensor === 'distance') { const d = raycast(SIM.robot, 2000, sensorMount(port, 'distance', 'front')); v = d >= 2000 ? 'nothing in range' : Math.round(d) + ' mm'; }
+      else v = 'PORT' + port;
+      return `<tr><td>${nmx}</td><td>${v}</td></tr>`;
+    };
+    const plist = SIM.preset.parts || [];
+    const pt = plist.length ? `<table class="sens"><tr><th colspan="2">Robot parts</th></tr>${plist.map(prow).join('')}</table>` : '';
     const motors = Object.values(SIM.motors).sort((a, b) => a.port - b.port);
-    const mt = `<table class="sens"><tr><th>Port</th><th>Role</th><th>Position</th><th>Velocity</th><th>Temp</th></tr>${motors.map(m => `<tr><td>${m.port}</td><td>${m.side === 'L' ? 'left drive' : m.side === 'R' ? 'right drive' : m.role === 'intake' ? 'intake' : (SIM.devices.find(d => motorPortsOf(d.obj).includes(m.port) && !(d.obj instanceof VexMotorGroup)) || {}).name || 'motor'}</td><td>${m.pos.toFixed(1)}°</td><td>${Math.round(m.vel)} rpm</td><td>${m.temp.toFixed(0)}°C</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No motors created yet — run your program</td></tr>'}</table>`;
-    $('#sensors').innerHTML = pos + mt;
+    const mt = `<table class="sens"><tr><th>Port</th><th>Role</th><th>Position</th><th>Velocity</th><th>Temp</th></tr>${motors.map(m => `<tr><td>${m.port}</td><td>${m.side === 'L' ? 'left drive' : m.side === 'R' ? 'right drive' : m.role === 'intake' ? 'intake' : m.part ? esc(((SIM.preset.parts || []).find(q => q.id === m.part) || {}).name || m.role) : (SIM.devices.find(d => motorPortsOf(d.obj).includes(m.port) && !(d.obj instanceof VexMotorGroup)) || {}).name || 'motor'}</td><td>${m.pos.toFixed(1)}°</td><td>${Math.round(m.vel)} rpm</td><td>${m.temp.toFixed(0)}°C</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No motors created yet — run your program</td></tr>'}</table>`;
+    $('#sensors').innerHTML = pos + pt + mt;
   }
   function raycastUI() { try { return Math.min(9999, SIM._raycast ? SIM._raycast() : 0); } catch (e) { return 0; } }
   const graphC = $('#graph'), gctx = graphC.getContext('2d');
@@ -6830,6 +7180,9 @@ const RobotModels = (() => {
   }
   function newRobotFrom(src) {
     const r = Object.assign({}, src, { id: 'r' + Date.now().toString(36), name: src.builtIn ? 'My Robot' : src.name + ' copy', builtIn: false, short: undefined, image: null });
+    // parts and wiring are copied, not shared with the robot they came from
+    r.parts = JSON.parse(JSON.stringify(src.parts || [])); r.wiring = JSON.parse(JSON.stringify(src.wiring || {}));
+    if (src.measured) r.measured = Object.assign({}, src.measured); if (src.toggleArm) r.toggleArm = Object.assign({}, src.toggleArm);
     if (!r.motorTeeth) [r.motorTeeth, r.wheelTeeth] = teethFromRatio(src.extRatio);
     ROBOT_PRESETS.push(r); saveCustomRobots(); renderRobotSel(); editId = r.id; setRobot(r.id); renderRobotModal();
     if (src.model) { r.model = Object.assign({}, src.model); RobotModels.copy(src.id, r.id).then(() => { if (robotImages[src.id]) { robotImages[r.id] = robotImages[src.id]; save(LS.images, robotImages); } saveCustomRobots(); renderRobotModal(); }); }
@@ -6907,7 +7260,61 @@ const RobotModels = (() => {
     const mechRows = (k) => `<div class="rrow sub"><label>${k === 'intake' ? 'Intake' : 'Claw'} is on the</label><select data-k="${k}Side" ${ro}>${opt(p[k + 'Side'] || 'front', [['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']])}</select></div>
         <div class="rrow sub"><label>It can hold</label><select data-k="${k}Holds" ${ro}>${opt(p[k + 'Holds'] || 'both', [['both', 'Pins and Cups'], ['pins', 'Pins only'], ['cups', 'Cups only']])}</select></div>
         <div class="rrow sub"><label>Opening width (in${k === 'intake' ? ', 0 = full side' : ''})</label>${num(k + 'Width', p[k + 'Width'] || 0, 0.25, 0, 18)}</div>`;
+    const W = p.wiring || {}, parts = p.parts || [], own = !!p.model;
+    const SIDES = [['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']];
+    const ADI_OPTS = [['', 'None'], ...'ABCDEFGH'.split('').map(c => [c, '3-wire ' + c])];
+    const MOTOR_OPTS = [['11', '11 W (cartridge)'], ['5.5', '5.5 W (always 200 rpm)']], CART_OPTS = [[100, 'Red · 100 rpm'], [200, 'Green · 200 rpm'], [600, 'Blue · 600 rpm']];
+    const wtxt = (k, ph) => `<input type="text" data-w="${k}" value="${esc(W[k] || '')}" placeholder="${ph}" ${ro}>`;
+    const inModel = (attr, v, label, them) => own ? `<div class="rrow sub inModel"><label>${label}</label><label class="chk"><input type="checkbox" ${attr} ${v !== false ? 'checked' : ''} ${ro}> Yes</label><span class="note">Untick if your model doesn't show ${them}: the simulator draws ${them} for you.</span></div>` : '';
+    const motorRows = (get, attr) => `<div class="rrow sub"><label>Motor</label><select ${attr('motor')} ${ro}>${opt(get('motor') || '11', MOTOR_OPTS)}</select></div>
+        ${get('motor') === '5.5' ? '' : `<div class="rrow sub"><label>Cartridge</label><select ${attr('cart')} ${ro}>${opt(get('cart') || 200, CART_OPTS)}</select></div>`}`;
+    const liftOpts = parts.filter(q => q.kind === 'lift');
+    const partCard = (pt, i) => {
+      const a = (k) => `data-pi="${i}" data-pk="${k}"`, g = (k) => pt[k];
+      const T = SENSOR_TYPES[pt.sensor] || SENSOR_TYPES.distance;
+      let body = '';
+      if (pt.kind === 'lift' || pt.kind === 'motor') body += `<div class="rrow sub"><label>Motor ports</label><input type="text" ${a('ports')} value="${esc(pt.ports || '')}" placeholder="e.g. 8, -9" ${ro}></div>` + motorRows(g, a);
+      if (pt.kind === 'lift') {
+        const sp = liftSpec(pt);
+        body += `<div class="rrow sub"><label>Kind of lift</label><select ${a('type')} ${ro}>${opt(sp.type, Object.entries(LIFT_TYPES))}</select></div>
+          <div class="rrow sub"><label>Gears (motor → lift teeth)</label><span class="pair"><input type="number" ${a('motorTeeth')} value="${pt.motorTeeth || 12}" step="12" min="12" max="84" ${ro}> → <input type="number" ${a('liftTeeth')} value="${pt.liftTeeth || 60}" step="12" min="12" max="84" ${ro}></span></div>
+          <div class="rrow sub"><label>${sp.type === 'elevator' ? 'Output turns (°, bottom to top)' : 'Bars swing up (°, bottom to top)'}</label><input type="number" ${a('angle')} value="${sp.angle}" step="5" min="5" max="3600" ${ro}></div>
+          ${sp.type === 'elevator' ? '' : `<div class="rrow sub"><label>Bars start at (° from level, − = below)</label><input type="number" ${a('start')} value="${sp.start}" step="5" min="-90" max="90" ${ro}></div>`}
+          <div class="rrow sub"><label>Height when all the way down (in)</label><input type="number" ${a('downHeight')} value="${pt.downHeight || ''}" placeholder="${p.modelHeight || p.height || 14}" step="0.5" min="0" max="60" ${ro}></div>
+          <div class="rrow sub"><label>Height when all the way up (in)</label><input type="number" ${a('topHeight')} value="${pt.topHeight || ''}" placeholder="${p.height || 14}" step="0.5" min="0" max="60" ${ro}></div>
+          <div class="rrow sub"><label>Where on the robot</label><select ${a('side')} ${ro}>${opt(pt.side || 'inside', [['inside', 'Inside the frame'], ...SIDES.map(([v, l]) => [v, l + ' edge (can touch a Toggle)'])])}</select></div>
+          ${pt.side && pt.side !== 'inside' ? `<div class="rrow sub"><label>Lift width (in)</label><input type="number" ${a('width')} value="${pt.width || 6}" step="0.5" min="1" max="18" ${ro}></div>` : ''}
+          <div class="note sub">${sp.type === 'dr4b' ? 'Two four-bars stacked, the top one turning the other way: it rises straight up, quickest when the bars are level. ' : sp.type === 'fourbar' ? 'It rises quickest when the bars are level and slows near the top and bottom. ' : 'It rises the same amount for every degree. '}The motors turn ${(sp.ratio * sp.angle).toFixed(0)}° from the bottom to the top. The lift stops at both ends; with Realistic physics a coasting lift slowly sinks (use hold).</div>`;
+      }
+      if (pt.kind === 'motor' || pt.kind === 'piston') body += `<div class="rrow sub"><label>Drawn on the</label><select ${a('side')} ${ro}>${opt(pt.side || 'front', [...SIDES, ['inside', 'Middle']])}</select></div>`;
+      if (pt.kind === 'piston') body = `<div class="rrow sub"><label>3-wire port</label><select ${a('port')} ${ro}>${opt(pt.port || '', ADI_OPTS)}</select></div>` + body;
+      if (pt.kind === 'sensor') {
+        body += `<div class="rrow sub"><label>Type</label><select ${a('sensor')} ${ro}>${opt(pt.sensor || 'distance', Object.entries(SENSOR_TYPES).map(([k, v]) => [k, v.name]))}</select></div>`;
+        body += T.adi ? `<div class="rrow sub"><label>3-wire port</label><select ${a('port')} ${ro}>${opt(pt.port || '', ADI_OPTS)}</select></div>`
+          : `<div class="rrow sub"><label>Port</label><input type="number" ${a('port')} value="${esc(pt.port || '')}" min="1" max="21" step="1" placeholder="1-21" ${ro}></div>`;
+        if (pt.sensor === 'distance' || pt.sensor === 'optical' || pt.sensor === 'bumper') body += `<div class="rrow sub"><label>Faces</label><select ${a('side')} ${ro}>${opt(pt.side || 'front', SIDES)}</select></div>`;
+        if (pt.sensor === 'rotation') body += `<div class="rrow sub"><label>Measures</label><select ${a('on')} ${ro}>${opt(pt.on || '', [['', 'Nothing yet'], ['fwd', 'Forward tracking wheel'], ['side', 'Sideways tracking wheel'], ...liftOpts.map(l => ['lift:' + l.id, (l.name || 'Lift') + ' (on its axle)'])])}</select></div>`;
+        if (pt.sensor === 'pot') body += `<div class="rrow sub"><label>Measures</label><select ${a('on')} ${ro}>${opt(pt.on || '', [['', 'Nothing yet'], ...liftOpts.map(l => ['lift:' + l.id, (l.name || 'Lift') + ' (on its axle)'])])}</select></div>
+          <div class="rrow sub"><label>Reads at the bottom (°)</label><input type="number" ${a('offset')} value="${pt.offset || 0}" step="5" min="0" max="333" ${ro}></div>`;
+        if (pt.sensor === 'limit') body += `<div class="rrow sub"><label>Pressed when</label><select ${a('on')} ${ro}>${opt(pt.on || 'side', [...liftOpts.flatMap(l => [['lift:' + l.id + ':bottom', (l.name || 'Lift') + ' is all the way down'], ['lift:' + l.id + ':top', (l.name || 'Lift') + ' is all the way up']]), ['side', 'A side of the robot touches something']])}</select></div>
+          ${!String(pt.on || 'side').startsWith('lift:') ? `<div class="rrow sub"><label>Which side</label><select ${a('side')} ${ro}>${opt(pt.side || 'front', SIDES)}</select></div>` : ''}`;
+      }
+      body += inModel(a('inModel'), pt.inModel, 'In my 3D model', 'it');
+      return `<div class="partCard"><div class="partHead"><span class="partKind">${pt.kind === 'sensor' ? (SENSOR_TYPES[pt.sensor] || {}).name || 'Sensor' : PART_KINDS[pt.kind]}</span><input type="text" ${a('name')} value="${esc(pt.name || '')}" placeholder="Name (e.g. ${pt.kind === 'lift' ? 'Lift' : pt.kind === 'piston' ? 'Wing' : pt.kind === 'motor' ? 'Flywheel' : 'Back distance'})" ${ro}>${ro ? '' : `<button class="btn partRm" data-prm="${i}" title="Remove this part">✕</button>`}</div>${body}</div>`;
+    };
     const warns = [];
+    // ports used twice on the robot
+    const usedBy = {}, note = (key, what) => (usedBy[key] = usedBy[key] || []).push(what);
+    if (W.left) parsePorts(W.left).forEach(x => note('P' + x.port, 'left drive')); if (W.right) parsePorts(W.right).forEach(x => note('P' + x.port, 'right drive'));
+    if (p.intake && W.intake) parsePorts(W.intake).forEach(x => note('P' + x.port, 'intake'));
+    if (p.claw && adiPort(W.claw)) note('A' + adiPort(W.claw), 'claw');
+    for (const pt of parts) { const nmx = pt.name || (pt.kind === 'sensor' ? (SENSOR_TYPES[pt.sensor] || {}).name : PART_KINDS[pt.kind]);
+      if (pt.kind === 'lift' || pt.kind === 'motor') parsePorts(pt.ports).forEach(x => note('P' + x.port, nmx));
+      else if (adiPort(pt.port)) note('A' + adiPort(pt.port), nmx); else if (pt.kind === 'sensor' && parsePorts(pt.port).length) note('P' + parsePorts(pt.port)[0].port, nmx);
+      if ((pt.kind === 'lift' || pt.kind === 'motor') && String(pt.ports || '').trim() && !parsePorts(pt.ports).length) warns.push(`${nmx}: "${esc(pt.ports)}" isn't a list of ports 1-21.`); }
+    if (p.toggleArm && p.toggleArm.port) note((/^\d+$/.test(p.toggleArm.port) ? 'P' : 'A') + p.toggleArm.port, 'Toggle arm');
+    for (const [k, list] of Object.entries(usedBy)) if (list.length > 1) warns.push(`${k[0] === 'P' ? 'PORT' + k.slice(1) : '3-wire ' + k.slice(1)} is used by ${list.join(' and ')}.`);
+    if ((W.left || W.right) && !hasDriveWiring(p)) warns.push('Fill in both left and right drive ports (or neither).');
     if (p.length > 18 || p.width > 18) warns.push('Starting size is over the 18" limit (SG1).');
     if (p.trackWidth > p.width) warns.push('Track width is wider than the robot.');
     $('#robotForm').innerHTML = `<div class="rform">
@@ -6919,24 +7326,36 @@ const RobotModels = (() => {
       </fieldset>
       ${p.builtIn ? '' : `<fieldset class="rglb"><legend>3D model (.glb)</legend>${modelSection(p)}</fieldset>`}
       <fieldset><legend>Drive</legend>
-        <div class="rrow"><label>Motors per side</label><select data-k="motorsPerSide" ${ro}>${opt(p.motorsPerSide, [[1, '1'], [2, '2'], [3, '3'], [4, '4']])}</select></div>
-        <div class="rrow"><label>Cartridge</label><select data-k="cartridge" ${ro}>${opt(p.cartridge, [[100, 'Red · 100 rpm'], [200, 'Green · 200 rpm'], [600, 'Blue · 600 rpm']])}</select></div>
+        <div class="rrow"><label>Left motor ports</label>${wtxt('left', 'found from your code')}</div>
+        <div class="rrow"><label>Right motor ports</label>${wtxt('right', 'found from your code')}</div>
+        ${hasDriveWiring(p) ? `<div class="rrow"><label>Motors per side</label><span class="note">${p.motorsPerSide} (from the ports)</span></div>` : `<div class="rrow"><label>Motors per side</label><select data-k="motorsPerSide" ${ro}>${opt(p.motorsPerSide, [[1, '1'], [2, '2'], [3, '3'], [4, '4']])}</select></div>`}
+        <div class="rrow"><label>Motor</label><select data-w="driveMotor" ${ro}>${opt(W.driveMotor || '11', MOTOR_OPTS)}</select></div>
+        ${W.driveMotor === '5.5' ? '' : `<div class="rrow"><label>Cartridge</label><select data-k="cartridge" ${ro}>${opt(p.cartridge, CART_OPTS)}</select></div>`}
         <div class="rrow"><label>Gears (motor → wheel teeth)</label><span class="pair"><input type="number" data-k="motorTeeth" value="${mt}" step="12" min="12" max="84" ${ro}> → <input type="number" data-k="wheelTeeth" value="${wt}" step="12" min="12" max="84" ${ro}></span></div>
         <div class="rrow"><label>Wheel diameter (in)</label><select data-k="wheelDiam" ${ro}>${opt(p.wheelDiam, [[2.75, '2.75"'], [3.25, '3.25"'], [4, '4"'], [4.125, '4.125" (4" omni actual)']])}</select></div>
         <div class="rrow"><label>Track width (in, wheel to wheel)</label>${num('trackWidth', p.trackWidth, 0.25, 6, 18)}</div>
+        ${inModel('data-w="driveInModel"', W.driveInModel, 'Drive motors are in my 3D model', 'them')}
+        <div class="note" style="grid-column:1/3">Ports like <code>1, 2, -3</code>: a minus sign means that motor is mounted the other way round. Leave them empty and the simulator finds the drive from your code (a drivetrain, or names like LeftFront).</div>
       </fieldset>
       <fieldset><legend>Size &amp; weight</legend>
         <div class="rrow"><label>Length (in)</label>${num('length', p.length, 0.25, 8, 24)}</div>
         <div class="rrow"><label>Width (in)</label>${num('width', p.width, 0.25, 8, 24)}</div>
         <div class="rrow"><label>Weight (lb)</label>${num('weight', p.weight, 0.5, 4, 30)}</div>
       </fieldset>
-      <fieldset><legend>Mechanisms</legend>
-        <div class="rrow"><label>Intake (motor named Intake / Roller)</label><input type="checkbox" data-k="intake" ${p.intake ? 'checked' : ''} ${ro}></div>
-        ${p.intake ? mechRows('intake') : ''}
-        <div class="rrow"><label>Claw (pneumatic / digital out)</label><input type="checkbox" data-k="claw" ${p.claw ? 'checked' : ''} ${ro}></div>
-        ${p.claw ? mechRows('claw') : ''}
+      <fieldset><legend>Intake and claw</legend>
+        <div class="rrow"><label>Intake</label><input type="checkbox" data-k="intake" ${p.intake ? 'checked' : ''} ${ro}></div>
+        ${p.intake ? `<div class="rrow sub"><label>Motor ports</label>${wtxt('intake', 'a motor named Intake / Roller')}</div>
+          ${parsePorts(W.intake).length ? motorRows((k) => W['intake' + k[0].toUpperCase() + k.slice(1)], (k) => `data-w="intake${k[0].toUpperCase() + k.slice(1)}"`) : ''}
+          ${mechRows('intake')}${inModel('data-w="intakeInModel"', W.intakeInModel, 'Intake is in my 3D model', 'it')}` : ''}
+        <div class="rrow"><label>Claw (pneumatic)</label><input type="checkbox" data-k="claw" ${p.claw ? 'checked' : ''} ${ro}></div>
+        ${p.claw ? `<div class="rrow sub"><label>3-wire port</label><select data-w="claw" ${ro}>${opt(W.claw || '', [['', 'A digital out named Claw / Clamp…'], ...ADI_OPTS.slice(1)])}</select></div>${mechRows('claw')}${inModel('data-w="clawInModel"', W.clawInModel, 'Claw is in my 3D model', 'it')}` : ''}
         <div class="rrow"><label>Holds at most</label><span class="note">1 Pin + 1 Cup in total (rule SG6)</span></div>
         <div class="note" style="grid-column:1/3">A mechanism only takes a Pin or Cup that is inside its opening and touching that side of the robot: the intake while it spins in, the claw as it closes. Spinning the intake out or opening the claw puts down what that mechanism holds, onto a Goal if one is right there.</div>
+      </fieldset>
+      <fieldset class="partsSet"><legend>More parts: lifts, motors, pistons, sensors</legend>
+        ${parts.length ? parts.map(partCard).join('') : '<div class="note" style="grid-column:1/3">Nothing yet. Add what\'s on your robot so the simulator knows which port does what and checks your code against it.</div>'}
+        ${ro ? '' : `<div class="partAdd">${Object.entries(PART_KINDS).map(([k, l]) => `<button class="btn" data-padd="${k}">+ ${l}</button>`).join('')}</div>`}
+        <div class="note" style="grid-column:1/3">When a program starts, the Terminal checks your code against these parts: a motor or sensor missing from the code, the wrong cartridge, lift motors fighting each other. With the drive ports filled in, it also warns about devices in your code that aren't plugged into anything on this robot.</div>
       </fieldset>
       <fieldset><legend>Measured on the real robot</legend>
         <div class="note" style="grid-column:1/3">Used when Realistic physics is on. Leave a box empty and each run picks a random value in a typical range instead. Measure with the Calibration tests program (File → New project → Calibration tests).</div>
@@ -6985,6 +7404,40 @@ const RobotModels = (() => {
       if (SIM.preset.id === p.id) { SIM.preset = p; if (!SIM.running) resetSim(); setRobot(p.id); }
       if (el.type !== 'text') renderRobotModal(); else { renderRobotSel(); }
     }));
+    const changed = () => {
+      // drive ports set the number of motors per side
+      if (hasDriveWiring(p)) p.motorsPerSide = Math.max(1, Math.min(4, Math.max(parsePorts(p.wiring.left).length, parsePorts(p.wiring.right).length)));
+      if ((p.wiring || {}).driveMotor === '5.5') p.cartridge = 200;
+      saveCustomRobots(); if (SIM.preset.id === p.id) { SIM.preset = p; if (!SIM.running) resetSim(); else if (typeof assignRoles === 'function') assignRoles(); setRobot(p.id); }
+      renderRobotModal();
+    };
+    $$('#robotForm [data-w]').forEach(el => el.addEventListener('change', () => {
+      if (p.builtIn) return; p.wiring = p.wiring || {};
+      const v = el.type === 'checkbox' ? el.checked : el.value.trim(); p.wiring[el.dataset.w] = v; changed();
+    }));
+    $$('#robotForm [data-pk]').forEach(el => el.addEventListener('change', () => {
+      if (p.builtIn) return; const pt = (p.parts || [])[+el.dataset.pi]; if (!pt) return;
+      const k = el.dataset.pk; let v = el.type === 'checkbox' ? el.checked : el.value.trim();
+      if (el.type === 'number' && v !== '') { v = parseFloat(v); if (!isFinite(v)) return; }
+      pt[k] = v;
+      if (k === 'sensor') { pt.port = ''; pt.on = ''; }
+      changed();
+    }));
+    $$('#robotForm [data-padd]').forEach(b => b.onclick = () => {
+      const kind = b.dataset.padd, n = (p.parts || []).filter(q => q.kind === kind).length;
+      const pt = { id: 'pt' + Date.now().toString(36), kind, name: '' };
+      if (kind === 'lift') Object.assign(pt, { name: n ? 'Lift ' + (n + 1) : 'Lift', type: 'fourbar', ports: '', motor: '11', cart: 100, motorTeeth: 12, liftTeeth: 60, angle: 90, start: -45, side: 'inside' });
+      if (kind === 'motor') Object.assign(pt, { ports: '', motor: '11', cart: 200, side: 'front' });
+      if (kind === 'piston') Object.assign(pt, { port: '', side: 'front' });
+      if (kind === 'sensor') Object.assign(pt, { sensor: 'distance', port: '', side: 'back' });
+      p.parts = [...(p.parts || []), pt]; changed();
+      const cards = $$('#robotForm .partCard'); if (cards.length) cards[cards.length - 1].scrollIntoView({ block: 'nearest' });
+    });
+    $$('#robotForm [data-prm]').forEach(b => b.onclick = () => {
+      const i = +b.dataset.prm, pt = p.parts[i]; p.parts.splice(i, 1);
+      for (const q of p.parts) if (String(q.on || '').includes(pt.id)) q.on = '';   // sensors on a removed lift
+      changed();
+    });
     $('#rDup').onclick = () => newRobotFrom(p);
     if (!p.builtIn) wireModelSection(p);
     if ($('#rDel')) $('#rDel').onclick = async () => {
