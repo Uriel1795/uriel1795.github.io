@@ -451,28 +451,37 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
 .liftBar { display: inline-block; width: 60px; height: 7px; border-radius: 4px; background: var(--line2); vertical-align: middle; overflow: hidden; }
 .liftBar i { display: block; height: 100%; background: var(--accent); }
 .warnTxt { color: #f59e0b; }
-/* parts view */
+/* parts view: under the confirm box (it opens from here) */
+#partsModal { z-index: 100; } #askModal { z-index: 120; }
 #partsModal .partsModal { width: min(1500px, 97vw); height: min(940px, 94vh); max-height: none; display: flex; flex-direction: column; }
 #partsModal header { display: flex; align-items: center; gap: 14px; }
 #partsModal header h3 { white-space: nowrap; } .pvHint { flex: 1; }
 .pvBody { flex: 1; min-height: 0; display: grid; grid-template-columns: 290px 1fr 290px; }
 .pvList { overflow: auto; border-right: 1px solid var(--line); padding: 8px; font-size: 13px; }
-.pvGroup { border-radius: 8px; margin-bottom: 4px; } .pvGroup.sel { background: rgba(47,111,214,.16); }
+.pvGroup { border-radius: 8px; margin-bottom: 4px; } .pvGroup.pvOn { background: rgba(47,111,214,.16); }
 .pvGHead { display: flex; align-items: center; gap: 7px; padding: 6px 6px 2px; cursor: pointer; }
 .pvTw { width: 14px; color: var(--muted); } .pvDot { width: 10px; height: 10px; border-radius: 3px; border: 1px solid var(--line2); }
 .pvN { margin-left: auto; color: var(--muted); font-size: 11.5px; }
 .pvGTag { padding: 0 6px 6px 35px; font-size: 12px; color: var(--text); } .pvSug { color: var(--muted); }
 .pvShapes { padding: 0 4px 6px 22px; } .pvShape { padding: 4px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; line-height: 1.6; color: var(--muted); display: flex; gap: 2px 6px; align-items: center; flex-wrap: wrap; }
-.pvShape:hover { background: var(--panel2); } .pvShape.sel { background: rgba(47,111,214,.22); color: var(--text); } .pvShape .pvN { margin: 0; }
+.pvShape:hover { background: var(--panel2); } .pvShape.pvOn { background: rgba(47,111,214,.22); color: var(--text); } .pvShape .pvN { margin: 0; }
 .pvGuess { white-space: nowrap; font-size: 11.5px; padding: 1px 6px; border-radius: 999px; background: var(--panel2); color: var(--text); } .pvGuess.name { background: rgba(47,168,79,.22); }
 .pvStage { position: relative; min-width: 0; background: var(--bg); } .pvStage canvas { width: 100%; height: 100%; display: block; cursor: grab; }
 .pvLegend { position: absolute; left: 10px; top: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; pointer-events: none; }
-.pvLegend span { display: flex; align-items: center; gap: 6px; background: rgba(15,17,22,.6); padding: 2px 8px; border-radius: 6px; color: #fff; } .pvLegend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
-.pvTools { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 8px; align-items: center; background: rgba(15,17,22,.6); padding: 6px 8px; border-radius: 8px; color: #fff; }
+.pvLegend span { display: flex; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line); padding: 2px 8px; border-radius: 6px; color: var(--text); } .pvLegend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.pvTools { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 8px; align-items: center; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 14px #0003; padding: 6px 8px; border-radius: 8px; color: var(--text); }
+.pvTools .chk { color: var(--text); }
 .pvTools .btn { width: auto; height: 28px; padding: 0 10px; }
 .pvPanel { border-left: 1px solid var(--line); padding: 12px; overflow: auto; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .pvPanel select { width: 100%; height: 32px; background: var(--bg); color: var(--text); border: 1px solid var(--line2); border-radius: 6px; padding: 0 6px; } .pvLab { color: var(--muted); font-size: 12px; margin-top: 6px; } .pvSelHead { font-size: 14px; }
-.pvGuesses { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; } .pvSpin { display: flex; gap: 6px; align-items: center; } .pvFoot { margin-top: auto; }
+.pvGuesses { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; } .pvPanel .pvSpin { display: flex; gap: 6px; align-items: flex-start; white-space: normal; color: var(--text); line-height: 1.4; } .pvSpin input { margin-top: 2px; flex: none; }
+.pvPanel { overflow-x: hidden; } .pvPanel .btn { width: 100%; height: auto; min-height: 30px; padding: 5px 10px; white-space: normal; text-align: left; } .pvFoot { margin-top: auto; }
+.pvMotors { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; }
+.pvMotor { display: grid; grid-template-columns: 1fr auto; gap: 0 6px; align-items: center; background: var(--panel2); border-radius: 6px; padding: 5px 8px; }
+.pvMotor .note { grid-column: 1; font-size: 11.5px; } .pvMotor .pvRmMotor { grid-row: 1 / 3; grid-column: 2; width: 26px !important; min-height: 26px; padding: 0; text-align: center; }
+.pvAddForm { display: flex; flex-direction: column; gap: 6px; background: var(--panel2); border-radius: 8px; padding: 8px; }
+.pvAddForm > label:not(.chk) { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.pvAddBtns { display: flex; gap: 6px; } .pvAddBtns .btn { width: auto !important; text-align: center !important; }
 .partAdd { display: flex; gap: 6px; flex-wrap: wrap; }
 .partAdd .btn { width: auto; padding: 0 12px; height: 28px; }
 .rrow input, .rrow select { width: 100%; height: 28px; border-radius: 6px; border: 1px solid var(--line2); background: var(--panel2); padding: 0 8px; font-size: 13px; }
@@ -1775,6 +1784,9 @@ function sensorOnLift(port) {
 // The intake is any motor whose name contains intake / roller / conveyor; the claw is a digital output named claw / clamp / piston...
 SIM.devices = []; SIM.roles = { L: [], R: [], intake: [], claw: null, fwdTracker: null, sideTracker: null, lift: {}, other: {} };
 function nameTokens(n) { return String(n).replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toLowerCase().split(/_+/).filter(Boolean); }
+// names that say a motor moves a mechanism, not the wheels: leftLift, rightToggle, LeftArm, rightWing…
+const MECH_WORDS = ['lift', 'arm', 'toggle', 'claw', 'clamp', 'grab', 'grip', 'wing', 'fly', 'cata', 'punch', 'shoot', 'launch', 'hang', 'climb', 'mogo', 'tilt', 'tray', 'elev', 'dr4b', 'fourbar', 'index', 'pivot', 'wrist', 'lady', 'hook', 'score', 'turret', 'slap', 'block', 'descore', 'pto', 'tower', 'stack', 'pusher', 'kicker', 'flap', 'wall', 'mech'];
+function isMechName(n) { return nameTokens(n).some(t => MECH_WORDS.some(w => t === w || t.startsWith(w)) && !/^(left|right|front|back)$/.test(t)); }
 function sideFromName(n) {
   const t = nameTokens(n);
   const is = (side) => t.some(x => x.startsWith(side === 'L' ? 'left' : 'right') || new RegExp('^' + (side === 'L' ? 'l' : 'r') + '([fbmt]|front|back|mid|middle|top|bottom)?\\d*$').test(x));
@@ -1816,7 +1828,7 @@ function assignRoles() {
     const ports = motorPortsOf(obj);
     if (ports.length) {
       if (/intake|roller|conveyor|hopper|feeder/i.test(name)) { ports.forEach(p => intake.add(p)); continue; }
-      const sd = sideFromName(name);
+      const sd = isMechName(name) ? null : sideFromName(name);
       if (sd && !ports.some(p => L.has(p) || R.has(p))) { ports.forEach(p => (sd === 'L' ? L : R).add(p)); src[sd].push(name); }
     }
     if (obj instanceof VexDigitalOut || obj instanceof ProsDigitalOut) adis.push({ name, port: String(obj.port).toUpperCase() });
@@ -1886,6 +1898,18 @@ function wiringReport() {
   }
   lines.push(`Intake: ${r.intake.length ? fmt(r.intake) : 'none (name a motor Intake or Roller)'}${r.intake.length && !p.intake ? ' — but this robot has no intake' : ''}`);
   lines.push(`Claw: ${r.claw ? '3-wire ' + r.claw : 'none'}${r.claw && !p.claw ? ' — but this robot has no claw' : ''}`);
+  // motors that aren't the drive or intake: say which, and whether the robot settings know what they move
+  {
+    const known = new Set([...r.L, ...r.R, ...r.intake, ...Object.keys(r.lift || {}).map(Number), ...Object.keys(r.other || {}).map(Number), ...armsOf(p).map(armPortOf).filter(x => /^\d+$/.test(x)).map(Number)]);
+    const other = [];
+    for (const d of SIM.devices) {
+      if (d.obj instanceof VexMotorGroup || d.obj instanceof VexDrivetrain || d.obj instanceof JarDrive || (d.obj instanceof ProsMotor && d.obj.parts.length > 1)) continue;
+      const ports = motorPortsOf(d.obj); if (!ports.length) continue;
+      const free = ports.filter(n => !r.L.includes(n) && !r.R.includes(n) && !r.intake.includes(n));
+      if (free.length) other.push({ name: d.name, ports: free, known: free.every(n => known.has(n)) });
+    }
+    if (other.length) lines.push(`Other motors: ${other.map(o => `${o.name} (${o.ports.map(n => 'PORT' + n).join(', ')})`).join(', ')}${other.some(o => !o.known) ? ' — tell the simulator what they move in Robot → Edit robots (More parts, or the Parts view)' : ''}`);
+  }
   if (r.fwdTracker || r.sideTracker) lines.push(`Tracking wheels: ${r.fwdTracker ? 'forward PORT' + r.fwdTracker : ''}${r.fwdTracker && r.sideTracker ? ', ' : ''}${r.sideTracker ? 'sideways PORT' + r.sideTracker : ''}`);
   // cartridges and duplicate ports
   const seen = {};
@@ -1945,7 +1969,7 @@ function robotWiringCheck(lines, warn) {
   const smarts = parts.filter(pt => pt.kind === 'sensor' && SENSOR_TYPES[pt.sensor] && SENSOR_TYPES[pt.sensor].smart && parsePorts(pt.port).length)
     .map(pt => ({ what: (pt.name || SENSOR_TYPES[pt.sensor].name).trim(), port: parsePorts(pt.port)[0].port, type: pt.sensor }));
   if (!groups.length && !adis.length && !smarts.length) return;
-  const code = codeDevices(), P = (n) => 'PORT' + n, nm = (d) => d.names.join(' / ');
+  const code = codeDevices(), code_ = code, P = (n) => 'PORT' + n, nm = (d) => d.names.join(' / ');
   lines.push('Checked against this robot\'s parts and wiring:');
   for (const g of groups) {
     if (!g.ports.length) continue;
@@ -1957,7 +1981,17 @@ function robotWiringCheck(lines, warn) {
     // motors geared together have to turn the same way: (reversed in the code) must match (mounted the other way)
     if (!g.drive && found.length > 1) {
       const turn = found.map(x => code.motors[x.port].rev !== x.rev);
-      if (!turn.every(t => t === turn[0])) warn.push(`The motors on the ${g.what} fight each other: ${found.map(x => `${nm(code.motors[x.port])} ${code.motors[x.port].rev ? 'is' : 'isn\'t'} reversed${x.rev ? ' (mounted the other way)' : ''}`).join(', ')}. Motors marked with a minus port in the robot settings are mounted the other way, so they need the opposite reversed setting.`);
+      if (!turn.every(t => t === turn[0])) {
+        const code = found.map(x => `${nm(code_.motors[x.port])} ${code_.motors[x.port].rev ? 'reversed' : 'not reversed'}`).join(', ');
+        const mounted = found.filter(x => x.rev).map(x => nm(code_.motors[x.port]));
+        // the motors whose code setting would have to change to match the robot (the smaller group)
+        const odd = found.filter((x, i) => turn[i] !== turn[0]), oddOther = found.filter((x, i) => turn[i] === turn[0]);
+        const fixWith = odd.length <= oddOther.length ? odd : oddOther;
+        const names = fixWith.map(x => nm(code_.motors[x.port])).join(' and ');
+        const ports = g.ports.map(x => (fixWith.includes(x) ? !x.rev : x.rev) ? '-' + x.port : String(x.port)).join(', ');
+        warn.push(`The ${g.what} motors would turn against each other. Your code: ${code}. Robot settings: ${mounted.length ? mounted.join(' and ') + ' mounted the other way' : 'all mounted the same way'}. `
+          + `If ${names} ${fixWith.length > 1 ? 'are' : 'is'} really mounted facing the other way, change the robot settings to ${ports} (a minus = mounted the other way, or tick "Mounted the other way" in the Parts view). Otherwise, change ${names} in your code.`);
+      }
     }
   }
   for (const a of adis) {
@@ -5503,6 +5537,7 @@ const View3D = (() => {
       const own = deps.getRobotModel ? deps.getRobotModel(p) : null;
       if (own) {
         robot.add(makeBlob(W * 1.35, L * 1.35)); robot.add(own); modelLive = (own.userData && own.userData.live) || [];
+        if (deps.modelMotorBox) for (const m of ((p.modelTags || {}).motors || [])) robot.add(deps.modelMotorBox(m));
         if (Wn.driveInModel === false) drawDriveMotors();
         if (p.intake && Wn.intakeInModel === false) drawIntake();
         if (p.claw && Wn.clawInModel === false) drawClaw();
@@ -5778,7 +5813,7 @@ const RobotModels = (() => {
     if (!c) { load(p.id); return 'loading'; }
     if (c.loading) return 'loading';
     if (c.error) return 'error';
-    return 'ready:' + JSON.stringify(p.model) + JSON.stringify(p.modelTags || null);
+    return 'ready:' + JSON.stringify(p.model) + JSON.stringify(p.modelTags || null) + JSON.stringify([p.wiring || null, p.parts || null]);
   }
   // ---------------------------------------------------------------- pieces
   // A model is split into its separate pieces: triangles that share corners belong to the same piece.
@@ -5873,6 +5908,10 @@ const RobotModels = (() => {
         if (along <= half + q.size[k] / 2 && rad >= r * 0.45 && rad <= r * 1.45) riders.push(q);
       }
       if (riders.length < 6) continue;
+      // rollers go all the way around a wheel; a chain only wraps part of a sprocket
+      const ang = riders.map(q => { const qc = [q.center.x, q.center.y, q.center.z].map(x => x * 1000); return Math.atan2(qc[o[1]] - hc[o[1]], qc[o[0]] - hc[o[0]]); }).sort((a, b) => a - b);
+      let gap = ang[0] + 2 * Math.PI - ang[ang.length - 1]; for (let i = 1; i < ang.length; i++) gap = Math.max(gap, ang[i] - ang[i - 1]);
+      if (gap > Math.PI / 3) continue;
       hub.riders = riders.map(q => q.key); riders.forEach(q => q.rider = hub.key);
       const ub = hub.box.clone(); riders.forEach(q => ub.union(q.box)); const us = ub.getSize(new THREE.Vector3()), ud = [us.x, us.y, us.z].map(x => x * 1000);
       const D = Math.max(ud[o[0]], ud[o[1]]) / 25.4, w = STD_WHEELS.find(s2 => Math.abs(D - s2) <= s2 * 0.07);
@@ -6951,7 +6990,7 @@ const RobotModels = (() => {
       try {
         await View3D.ensureThree();
         await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));   // let the 'Loading 3D…' label paint first
-        v3 = window.__v3 = View3D.create($('#view3dWrap'), { SIM, prefs, getRobotImage: robotImg, getRobotModel: (p) => RobotModels.object(p), robotModelKey: (p) => RobotModels.key(p), onCAD: (ok, why) => { conSys(ok ? '3D: loaded the official field CAD models' : `3D: could not load the field CAD models (${why || 'unknown error'}) — showing the simplified field`, ok ? 'sys' : 'err'); $('#statePill').textContent = ok ? (SIM.running ? $('#statePill').textContent : 'Ready') : 'Simplified field'; }, onLowQuality: () => conSys('3D view switched to fast mode (no shadows) to keep the simulation smooth on this computer', 'sys'), onPointerDown: () => { if (!SIM.running) showHint('Switch to 2D (button on the right) to drag the robot or measure. Drag here to orbit, scroll to zoom, right-drag to pan.'); } });
+        v3 = window.__v3 = View3D.create($('#view3dWrap'), { SIM, prefs, getRobotImage: robotImg, getRobotModel: (p) => RobotModels.object(p), modelMotorBox: (m) => modelMotorBox(m), robotModelKey: (p) => RobotModels.key(p), onCAD: (ok, why) => { conSys(ok ? '3D: loaded the official field CAD models' : `3D: could not load the field CAD models (${why || 'unknown error'}) — showing the simplified field`, ok ? 'sys' : 'err'); $('#statePill').textContent = ok ? (SIM.running ? $('#statePill').textContent : 'Ready') : 'Simplified field'; }, onLowQuality: () => conSys('3D view switched to fast mode (no shadows) to keep the simulation smooth on this computer', 'sys'), onPointerDown: () => { if (!SIM.running) showHint('Switch to 2D (button on the right) to drag the robot or measure. Drag here to orbit, scroll to zoom, right-drag to pan.'); } });
         v3.setCamera(prefs.cam || 'orbit'); $('#camSel').value = prefs.cam || 'orbit';
       } catch (e) { conSys('Could not load the 3D view: ' + e.message, 'err'); $('#view3dBtn').disabled = false; return set3D(false); }
       $('#view3dBtn').disabled = false; if (!SIM.running) setState('Ready');
@@ -7533,6 +7572,17 @@ const RobotModels = (() => {
     const sp = info.list.filter(q => RobotModels.spinsOf(p, q, RobotModels.linkOf(p, q))).length;
     return `${info.list.length} pieces in ${info.groups.length} groups. ${n ? `${n} tagged as moving parts${sp ? `, ${sp} of them spin` : ''}.` : 'Tag the moving parts so they move in the 3D view.'}`;
   }
+  // a V5 motor drawn on a model (the motors added in the Parts view)
+  function modelMotorBox(m) {
+    const g = new THREE.Group(), s5 = m.type === '5.5';
+    const body = new THREE.Mesh(new THREE.BoxGeometry(s5 ? 0.034 : 0.038, s5 ? 0.044 : 0.069, s5 ? 0.044 : 0.043), new THREE.MeshStandardMaterial({ color: 0x1c1f25, roughness: 0.55 }));
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.026, 0.026), new THREE.MeshStandardMaterial({ color: s5 ? 0x8a8f99 : +m.cart === 600 ? 0x2f6fd6 : +m.cart === 100 ? 0xd23a3a : 0x2fa84f }));
+    cap.position.x = (s5 ? 0.017 : 0.019) * (m.at[0] < 0 ? 1 : -1); g.add(body); g.add(cap);
+    // the motor's shaft points along the axle it turns
+    if (m.axis === 'y') g.rotation.z = Math.PI / 2; if (m.axis === 'z') g.rotation.y = Math.PI / 2;
+    g.position.set(m.at[0], m.at[1], m.at[2]); g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    return g;
+  }
   function openPartsView(p) {
     const info = RobotModels.pieces(p); if (!info) return;
     stopPreview();
@@ -7578,8 +7628,13 @@ const RobotModels = (() => {
     function paint() {
       for (const [key, m] of pieceMesh) {
         const q = info.byKey.get(key), l = RobotModels.linkOf(p, q), col = colorsOn() ? linkColor(p, l) : null;
-        const e = m.material.emissive; if (!e) continue;
-        if (sel.has(key)) e.setHex(0x2f6fd6); else if (hover === key) e.setHex(0x555555); else if (col != null && l !== 'none') e.setHex(col).multiplyScalar(0.2); else e.setHex(0);
+        // with something selected, everything else fades so the selection stands out
+        const mt = m.material; if (mt.userData.op0 == null) mt.userData.op0 = [mt.transparent, mt.opacity, mt.depthWrite];
+        const fade = sel.size > 0 && !sel.has(key) && hover !== key;
+        if (fade) { mt.transparent = true; mt.opacity = 0.16; mt.depthWrite = false; } else { [mt.transparent, mt.opacity, mt.depthWrite] = mt.userData.op0; }
+        mt.needsUpdate = true;
+        const e = mt.emissive; if (!e) continue;
+        if (sel.has(key)) e.setHex(0x1f5fff); else if (hover === key) e.setHex(0x555555); else if (col != null && l !== 'none') e.setHex(col).multiplyScalar(0.2); else e.setHex(0);
       }
       dirty = true;
     }
@@ -7600,9 +7655,9 @@ const RobotModels = (() => {
     function renderList() {
       $('#pvList').innerHTML = info.groups.map((g, gi) => {
         const gl = T.groups[g.name] || '', sug = RobotModels.groupSuggest(g.name), col = linkColor(p, gl);
-        return `<div class="pvGroup ${selGroup === g.name ? 'sel' : ''}"><div class="pvGHead" data-g="${gi}"><span class="pvTw" data-tw="${gi}">${open.has(gi) ? '▾' : '▸'}</span><span class="pvDot" style="background:${col != null ? '#' + col.toString(16).padStart(6, '0') : 'transparent'}"></span><b>${esc(g.name)}</b><span class="pvN">${g.pieces.length}</span></div>
+        return `<div class="pvGroup ${selGroup === g.name ? 'pvOn' : ''}"><div class="pvGHead" data-g="${gi}"><span class="pvTw" data-tw="${gi}">${open.has(gi) ? '▾' : '▸'}</span><span class="pvDot" style="background:${col != null ? '#' + col.toString(16).padStart(6, '0') : 'transparent'}"></span><b>${esc(g.name)}</b><span class="pvN">${g.pieces.length}</span></div>
           <div class="pvGTag">${gl ? esc(linkLabel(p, gl)) : sug ? `<span class="pvSug">suggested: ${esc(linkLabel(p, sug))}</span>` : '<span class="pvSug">not tagged</span>'}</div>
-          ${open.has(gi) ? `<div class="pvShapes">${sameShape(g.pieces).map(ps => `<div class="pvShape ${ps.every(q => sel.has(q.key)) ? 'sel' : ''}" data-keys="${ps.map(q => q.key).join(',')}"><span class="pvN">×${ps.length}</span> ${ps[0].dims.join(' × ')} mm${ps[0].guess ? ` · <span class="pvGuess ${ps[0].guess.by}">${esc(ps[0].guess.label)}</span>` : ''}</div>`).join('')}</div>` : ''}</div>`;
+          ${open.has(gi) ? `<div class="pvShapes">${sameShape(g.pieces).map(ps => `<div class="pvShape ${ps.every(q => sel.has(q.key)) ? 'pvOn' : ''}" data-keys="${ps.map(q => q.key).join(',')}"><span class="pvN">×${ps.length}</span> ${ps[0].dims.join(' × ')} mm${ps[0].guess ? ` · <span class="pvGuess ${ps[0].guess.by}">${esc(ps[0].guess.label)}</span>` : ''}</div>`).join('')}</div>` : ''}</div>`;
       }).join('');
       $$('#pvList [data-tw]').forEach(el => el.onclick = (ev) => { ev.stopPropagation(); const i = +el.dataset.tw; open.has(i) ? open.delete(i) : open.add(i); renderList(); });
       $$('#pvList .pvGHead').forEach(el => el.onclick = () => { const g = info.groups[+el.dataset.g]; sel = new Set(g.pieces.map(q => q.key)); selGroup = g.name; update(); });
@@ -7654,16 +7709,109 @@ const RobotModels = (() => {
         ${!selGroup && cur === '' && eff.size === 1 && [...eff][0] ? `<div class="note">From its group: ${esc(linkLabel(p, [...eff][0]))}</div>` : ''}
         ${round.length ? `<label class="chk pvSpin"><input type="checkbox" id="pvSpin" ${spinning.length === round.length ? 'checked' : ''}> ${round.length === ps.length ? 'Spins' : `The ${round.length} round piece${round.length > 1 ? 's' : ''} spin`} with ${eff.size === 1 && [...eff][0] ? esc(linkLabel(p, [...eff][0])) : 'what it\'s tagged as'}</label>` : ''}
         ${wheel && [...eff].includes('drive') && Math.abs(wheel.guess.diam - p.wheelDiam) > 0.01 ? `<button class="btn" id="pvWheel">Set the drive wheels to ${wheel.guess.diam}" (now ${p.wheelDiam}")</button>` : ''}
+        ${motorSection(ps, eff.size === 1 ? [...eff][0] : (ps.length ? RobotModels.linkOf(p, ps[0]) : ''))}
         <div class="note pvFoot">${selGroup ? 'Tags on single pieces override the group.' : 'Shift-click to add pieces. Tag a whole group from the list.'}</div>`;
       $('#pvLink').onchange = (e) => { if (e.target.value !== '__mixed') setLink(e.target.value); };
       if ($('#pvSpin')) $('#pvSpin').onchange = (e) => { for (const q of round) { T.pieces[q.key] = Object.assign(T.pieces[q.key] || {}, { spin: e.target.checked }); } changed(); };
       if ($('#pvWheel')) $('#pvWheel').onclick = () => { p.wheelDiam = wheel.guess.diam; changed(); };
+      wireMotorSection(ps, eff.size === 1 ? [...eff][0] : (ps.length ? RobotModels.linkOf(p, ps[0]) : ''));
+    }
+    // ---- motors added in the Parts view: the model may not show them, but the robot has them
+    function portsUsed() {
+      const W = p.wiring || {}, used = {};
+      const add = (n, what) => { (used[n] = used[n] || []).push(what); };
+      parsePorts(W.left).forEach(x => add(x.port, 'left drive')); parsePorts(W.right).forEach(x => add(x.port, 'right drive')); parsePorts(W.intake).forEach(x => add(x.port, 'intake'));
+      for (const pt of p.parts || []) {
+        const nm = pt.name || PART_KINDS[pt.kind];
+        if (pt.kind === 'lift' || pt.kind === 'motor') parsePorts(pt.ports).forEach(x => add(x.port, nm));
+        if (pt.kind === 'arm' && /^\d+$/.test(armPortOf(pt))) add(+armPortOf(pt), nm);
+        if (pt.kind === 'sensor' && !(SENSOR_TYPES[pt.sensor] || {}).adi && parsePorts(pt.port).length) add(parsePorts(pt.port)[0].port, nm);
+      }
+      return used;
+    }
+    // which motors a link has, as { port, rev }
+    function motorsOfLink(link) {
+      const W = p.wiring || {};
+      if (link === 'intake') return parsePorts(W.intake).map(x => Object.assign(x, { what: 'intake' }));
+      if (link === 'drive') return [...parsePorts(W.left).map(x => Object.assign(x, { what: 'left drive' })), ...parsePorts(W.right).map(x => Object.assign(x, { what: 'right drive' }))];
+      if (/^part:/.test(link)) { const pt = (p.parts || []).find(q => q.id === link.slice(5)); if (!pt) return [];
+        if (pt.kind === 'arm') { const ap = armPortOf(pt); return /^\d+$/.test(ap) ? [{ port: +ap, rev: false, what: pt.name }] : []; }
+        return parsePorts(pt.ports).map(x => Object.assign(x, { what: pt.name })); }
+      return [];
+    }
+    let addingMotor = false;
+    function motorSection(ps, link) {
+      if (!ps.length) return '';
+      const pt = /^part:/.test(link) ? (p.parts || []).find(q => q.id === link.slice(5)) : null;
+      if (link === 'claw' || (pt && (pt.kind === 'piston' || pt.kind === 'sensor' || (pt.kind === 'arm' && (pt.how === 'piston' || pt.how === 'passive')))))
+        return `<div class="pvMotors"><div class="pvLab">Motors</div><div class="note">${link === 'claw' || (pt && pt.kind !== 'sensor' && pt.how !== 'passive') ? 'This moves with air, not a motor: set its 3-wire port in the robot settings.' : pt && pt.how === 'passive' ? 'Passive: nothing moves it.' : 'Sensors don\'t need motors.'}</div></div>`;
+      const ms = motorsOfLink(link), used = portsUsed(), placed = ((p.modelTags || {}).motors || []);
+      const target = !link || link === 'none' ? 'a new motor part' : linkLabel(p, link);
+      const W = p.wiring || {}, curType = link === 'intake' ? W.intakeMotor : link === 'drive' ? W.driveMotor : pt ? pt.motor : '11';
+      const curCart = link === 'intake' ? W.intakeCart : link === 'drive' ? p.cartridge : pt ? pt.cart : 200;
+      return `<div class="pvMotors"><div class="pvLab">Motors ${ms.length ? `on ${esc(linkLabel(p, link))}` : ''}</div>
+        ${ms.length ? ms.map(m => `<div class="pvMotor"><span>PORT${m.port}${m.rev ? ' · mounted the other way' : ''}</span><span class="note">${esc(m.what || '')}${placed.some(q => q.port === m.port) ? ' · drawn on the model' : ''}</span><button class="btn pvRmMotor" data-port="${m.port}" title="Remove this motor">✕</button></div>`).join('') : `<div class="note">${link && link !== 'none' ? 'No motors yet.' : 'Add a motor and these pieces become a new motor part.'}</div>`}
+        ${addingMotor ? `<div class="pvAddForm">
+            <label>Port <select id="pvMPort">${Array.from({ length: 21 }, (_, i) => i + 1).map(n => `<option value="${n}" ${used[n] ? 'disabled' : ''}>${n}${used[n] ? ' (' + esc(used[n][0]) + ')' : ''}</option>`).join('')}</select></label>
+            <label>Motor <select id="pvMType"><option value="11" ${curType !== '5.5' ? 'selected' : ''}>11 W</option><option value="5.5" ${curType === '5.5' ? 'selected' : ''}>5.5 W (200 rpm)</option></select></label>
+            <label id="pvMCartL" ${curType === '5.5' ? 'style="display:none"' : ''}>Cartridge <select id="pvMCart">${[[100, 'Red · 100'], [200, 'Green · 200'], [600, 'Blue · 600']].map(([v, l]) => `<option value="${v}" ${+curCart === v ? 'selected' : ''}>${l} rpm</option>`).join('')}</select></label>
+            <label class="chk"><input type="checkbox" id="pvMRev"> Mounted the other way (reversed in code)</label>
+            <div class="note">${link === 'drive' ? 'Goes on the left or right drive, from where the selection sits.' : 'Joins ' + esc(target) + '.'}${ms.length ? ' Cartridge and motor type apply to all its motors.' : ''}</div>
+            <div class="pvAddBtns"><button class="btn primary" id="pvMAdd">Add motor</button><button class="btn" id="pvMCancel">Cancel</button></div></div>`
+          : `<button class="btn" id="pvMNew">+ Add a motor to move this</button>`}</div>`;
+    }
+    function wireMotorSection(ps, link) {
+      if ($('#pvMNew')) $('#pvMNew').onclick = () => { addingMotor = true; renderPanel(); };
+      if ($('#pvMCancel')) $('#pvMCancel').onclick = () => { addingMotor = false; renderPanel(); };
+      if ($('#pvMType')) $('#pvMType').onchange = (e) => { $('#pvMCartL').style.display = e.target.value === '5.5' ? 'none' : ''; };
+      $$('#pvPanel .pvRmMotor').forEach(b => b.onclick = () => { removeMotor(link, +b.dataset.port); changed(); });
+      if ($('#pvMAdd')) $('#pvMAdd').onclick = () => {
+        const port = +$('#pvMPort').value, type = $('#pvMType').value, cart = +$('#pvMCart').value, rev = $('#pvMRev').checked;
+        if (portsUsed()[port]) return;
+        if (!link || link === 'none' || /^kind:/.test(link)) {   // untagged: the selection becomes a new motor part
+          const nl = newPart('motor', selGroup || (ps[0] && ps[0].guess ? ps[0].guess.label.replace(/\?$/, '') : 'Motor'));
+          if (selGroup) T.groups[selGroup] = nl; else for (const q of ps) T.pieces[q.key] = Object.assign(T.pieces[q.key] || {}, { link: nl });
+          link = nl;
+        }
+        const tag = (rev ? '-' : '') + port, W = p.wiring = p.wiring || {};
+        const join = (cur) => (String(cur || '').trim() ? String(cur).trim() + ', ' : '') + tag;
+        if (link === 'drive') {
+          const box = ps.reduce((b, q) => b.union(q.box), ps[0].box.clone()), side = box.getCenter(new THREE.Vector3()).x < 0 ? 'left' : 'right';
+          W[side] = join(W[side]); W.driveMotor = type; if (type !== '5.5') p.cartridge = cart; else p.cartridge = 200;
+          if (hasDriveWiring(p)) p.motorsPerSide = Math.max(1, Math.min(4, Math.max(parsePorts(W.left).length, parsePorts(W.right).length)));
+        } else if (link === 'intake') { p.intake = true; W.intake = join(W.intake); W.intakeMotor = type; W.intakeCart = cart; }
+        else { const pt = (p.parts || []).find(q => q.id === link.slice(5)); if (!pt) return;
+          if (pt.kind === 'arm') { pt.port = String(port); if (pt.how !== 'wheel') pt.how = 'arm'; }
+          else { pt.ports = join(pt.ports); pt.motor = type; pt.cart = cart; } }
+        // draw it on the model next to what it moves: beside the round piece's axle, or under the selection
+        const round = ps.find(q => q.round), ref = round || null, box = ps.reduce((b, q) => b.union(q.box), ps[0].box.clone());
+        const at = (ref ? ref.center.clone() : box.getCenter(new THREE.Vector3()));
+        let axis = ref ? ref.round : 'x';
+        if (ref) { const k = 'xyz'.indexOf(axis), off = (ref.size[k] / 2 + 32) / 1000; const v = [0, 0, 0]; v[k] = at.getComponent(k) < 0 ? -off : off; at.add(new THREE.Vector3(...v)); }
+        T.motors = (T.motors || []).filter(m => m.port !== port).concat([{ port, type, cart, axis, at: [at.x, at.y, at.z].map(x => Math.round(x * 10000) / 10000) }]);
+        addingMotor = false; markInModel(link); changed();
+      };
+    }
+    function removeMotor(link, port) {
+      const W = p.wiring || {}, drop = (s2) => parsePorts(s2).filter(x => x.port !== port).map(x => (x.rev ? '-' : '') + x.port).join(', ');
+      if (link === 'drive') { W.left = drop(W.left); W.right = drop(W.right); }
+      else if (link === 'intake') W.intake = drop(W.intake);
+      else if (/^part:/.test(link)) { const pt = (p.parts || []).find(q => q.id === link.slice(5)); if (pt) { if (pt.kind === 'arm') pt.port = ''; else pt.ports = drop(pt.ports); } }
+      T.motors = (T.motors || []).filter(m => m.port !== port);
     }
     function renderLegend() {
       const used = new Set(info.list.map(q => RobotModels.linkOf(p, q)).filter(l => l && l !== 'none'));
       $('#pvLegend').innerHTML = colorsOn() && used.size ? [...used].map(l => `<span><i style="background:#${(linkColor(p, l) || 0x888888).toString(16).padStart(6, '0')}"></i>${esc(linkLabel(p, l))}</span>`).join('') : '';
     }
-    function update() { renderList(); renderPanel(); renderLegend(); paint(); }
+    let lastSelKey = '';
+    function update() { const k = [...sel].join(','); if (k !== lastSelKey) { addingMotor = false; lastSelKey = k; } renderList(); renderPanel(); renderLegend(); paint(); drawMotors(); }
+    // motor boxes on the stage
+    const motorGroup = new THREE.Group(); scene.add(motorGroup);
+    function drawMotors() {
+      motorGroup.clear();
+      for (const m of (T.motors || [])) { const b = modelMotorBox(m); motorGroup.add(b); }
+      dirty = true;
+    }
     function changed() { saveCustomRobots(); if (SIM.preset.id === p.id) { SIM.preset = p; setRobot(p.id); } update(); }
     $('#pvColors').onchange = () => { renderLegend(); paint(); };
     $('#pvSuggest').onclick = () => {
