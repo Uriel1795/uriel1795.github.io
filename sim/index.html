@@ -451,6 +451,28 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
 .liftBar { display: inline-block; width: 60px; height: 7px; border-radius: 4px; background: var(--line2); vertical-align: middle; overflow: hidden; }
 .liftBar i { display: block; height: 100%; background: var(--accent); }
 .warnTxt { color: #f59e0b; }
+/* parts view */
+#partsModal .partsModal { width: min(1500px, 97vw); height: min(940px, 94vh); max-height: none; display: flex; flex-direction: column; }
+#partsModal header { display: flex; align-items: center; gap: 14px; }
+#partsModal header h3 { white-space: nowrap; } .pvHint { flex: 1; }
+.pvBody { flex: 1; min-height: 0; display: grid; grid-template-columns: 290px 1fr 290px; }
+.pvList { overflow: auto; border-right: 1px solid var(--line); padding: 8px; font-size: 13px; }
+.pvGroup { border-radius: 8px; margin-bottom: 4px; } .pvGroup.sel { background: rgba(47,111,214,.16); }
+.pvGHead { display: flex; align-items: center; gap: 7px; padding: 6px 6px 2px; cursor: pointer; }
+.pvTw { width: 14px; color: var(--muted); } .pvDot { width: 10px; height: 10px; border-radius: 3px; border: 1px solid var(--line2); }
+.pvN { margin-left: auto; color: var(--muted); font-size: 11.5px; }
+.pvGTag { padding: 0 6px 6px 35px; font-size: 12px; color: var(--text); } .pvSug { color: var(--muted); }
+.pvShapes { padding: 0 4px 6px 22px; } .pvShape { padding: 4px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; line-height: 1.6; color: var(--muted); display: flex; gap: 2px 6px; align-items: center; flex-wrap: wrap; }
+.pvShape:hover { background: var(--panel2); } .pvShape.sel { background: rgba(47,111,214,.22); color: var(--text); } .pvShape .pvN { margin: 0; }
+.pvGuess { white-space: nowrap; font-size: 11.5px; padding: 1px 6px; border-radius: 999px; background: var(--panel2); color: var(--text); } .pvGuess.name { background: rgba(47,168,79,.22); }
+.pvStage { position: relative; min-width: 0; background: var(--bg); } .pvStage canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+.pvLegend { position: absolute; left: 10px; top: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; pointer-events: none; }
+.pvLegend span { display: flex; align-items: center; gap: 6px; background: rgba(15,17,22,.6); padding: 2px 8px; border-radius: 6px; color: #fff; } .pvLegend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.pvTools { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 8px; align-items: center; background: rgba(15,17,22,.6); padding: 6px 8px; border-radius: 8px; color: #fff; }
+.pvTools .btn { width: auto; height: 28px; padding: 0 10px; }
+.pvPanel { border-left: 1px solid var(--line); padding: 12px; overflow: auto; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.pvPanel select { width: 100%; height: 32px; background: var(--bg); color: var(--text); border: 1px solid var(--line2); border-radius: 6px; padding: 0 6px; } .pvLab { color: var(--muted); font-size: 12px; margin-top: 6px; } .pvSelHead { font-size: 14px; }
+.pvGuesses { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; } .pvSpin { display: flex; gap: 6px; align-items: center; } .pvFoot { margin-top: auto; }
 .partAdd { display: flex; gap: 6px; flex-wrap: wrap; }
 .partAdd .btn { width: auto; padding: 0 12px; height: 28px; }
 .rrow input, .rrow select { width: 100%; height: 28px; border-radius: 6px; border: 1px solid var(--line2); background: var(--panel2); padding: 0 8px; font-size: 13px; }
@@ -1660,8 +1682,25 @@ const wiringOf = (p) => (p && p.wiring) || {};
 const partsOf = (p) => (p && Array.isArray(p.parts) ? p.parts : []);
 const hasDriveWiring = (p) => parsePorts(wiringOf(p).left).length > 0 && parsePorts(wiringOf(p).right).length > 0;
 const PART_KINDS = {
-  lift: 'Lift', motor: 'Motor', piston: 'Piston', sensor: 'Sensor',
+  lift: 'Lift', arm: 'Toggle mechanism', motor: 'Motor', piston: 'Piston', sensor: 'Sensor',
 };
+// Toggle mechanisms (stored as kind 'arm'). How each one works:
+//   arm    - a motor swings it out past the frame once the motor has turned far enough
+//   piston - a piston (3-wire port) pushes it out
+//   wheel  - a wheel / roller on a motor that sticks out at Toggle height and turns the Toggle by spinning against it
+// An arm or piston out at the wall pushes a Toggle one face; a spinning wheel keeps turning it.
+// A robot can have several. Robots saved before these were parts had one "toggleArm"; it is read as one of these.
+//   passive - fixed: always sticking out, nothing to plug in; it pushes a Toggle one face when the robot drives into it
+const TOGGLE_HOW = { arm: 'Arm (a motor swings it out)', piston: 'Piston (pushes out)', wheel: 'Spinning wheel (turns the Toggle)', passive: 'Passive (always out, no motor)' };
+const TOGGLE_FACE_TRAVEL = 67;   // mm of wheel surface to turn the three-sided Toggle one face (120° of a ~32 mm radius prism)
+const armHow = (a) => a && TOGGLE_HOW[a.how] ? a.how : /^[A-H]$/i.test(String(a.port == null ? '' : a.port).trim()) ? 'piston' : 'arm';
+function armsOf(p) {
+  const list = partsOf(p).filter(q => q.kind === 'arm');
+  if (p && p.toggleArm && p.toggleArm.port != null && p.toggleArm.port !== '' && !list.length)
+    list.push(Object.assign({ id: 'toggleArm', kind: 'arm', name: 'Toggle arm' }, p.toggleArm));
+  return list;
+}
+const armPortOf = (a) => { const v = String(a.port == null ? '' : a.port).trim().toUpperCase(); return /^[A-H]$/.test(v) ? v : /^\d+$/.test(v) && +v >= 1 && +v <= 21 ? String(+v) : ''; };
 const SENSOR_TYPES = {
   inertial: { name: 'Inertial', smart: true }, distance: { name: 'Distance', smart: true, mount: true }, optical: { name: 'Optical', smart: true, mount: true },
   rotation: { name: 'Rotation', smart: true }, gps: { name: 'GPS', smart: true }, limit: { name: 'Limit switch', adi: true }, bumper: { name: 'Bumper', adi: true, mount: true },
@@ -1789,10 +1828,10 @@ function assignRoles() {
     }
   }
   const P = SIM.preset, W = wiringOf(P), parts = partsOf(P);
-  const armPort = P.toggleArm && P.toggleArm.port != null ? String(P.toggleArm.port).toUpperCase() : null;
-  if (armPort) for (let i = adis.length - 1; i >= 0; i--) if (adis[i].port === armPort) adis.splice(i, 1);
+  const armPorts = armsOf(P).filter(a => armHow(a) !== 'passive').map(armPortOf).filter(Boolean);
+  for (const ap of armPorts) for (let i = adis.length - 1; i >= 0; i--) if (adis[i].port === ap) adis.splice(i, 1);
   // 3-wire ports the robot uses for pistons and sensors are not the claw
-  for (const pt of parts) { const a = adiPort(pt.port); if (a) for (let i = adis.length - 1; i >= 0; i--) if (adis[i].port === a) adis.splice(i, 1); }
+  for (const pt of parts) { if (pt.kind === 'arm') continue; const a = adiPort(pt.port); if (a) for (let i = adis.length - 1; i >= 0; i--) if (adis[i].port === a) adis.splice(i, 1); }
   const named = adis.find(a => /claw|clamp|grab|grip|piston|pneum|mogo|mech|clench/i.test(a.name));
   claw = adiPort(W.claw) || (named ? named.port : adis.length === 1 ? adis[0].port : null);
   // ports set on the robot win over names in the code
@@ -1807,7 +1846,7 @@ function assignRoles() {
     if (pt.kind === 'sensor' && pt.sensor === 'rotation') { const n = (parsePorts(pt.port)[0] || {}).port; if (n && pt.on === 'fwd') fwd = n; if (n && pt.on === 'side') side = n; }
   }
   for (const p of intake) { L.delete(p); R.delete(p); }
-  if (armPort && /^\d+$/.test(armPort)) { const n = +armPort; L.delete(n); R.delete(n); intake.delete(n); }
+  for (const ap of armPorts) if (/^\d+$/.test(ap)) { const n = +ap; L.delete(n); R.delete(n); intake.delete(n); }
   SIM.roles = { L: [...L].sort((a, b) => a - b), R: [...R].sort((a, b) => a - b), intake: [...intake], claw, fwdTracker: fwd, sideTracker: side, src, lift, other };
   for (const k in SIM.motors) applyRole(SIM.motors[k]);
   SIM.hooks.rolesChanged && SIM.hooks.rolesChanged();
@@ -1895,8 +1934,10 @@ function robotWiringCheck(lines, warn) {
   }
   if (parsePorts(W.intake).length) groups.push({ what: 'intake', ports: parsePorts(W.intake), rpm: motorRpm(W.intakeMotor, W.intakeCart) });
   for (const pt of parts) if (pt.kind === 'lift' || pt.kind === 'motor') groups.push({ what: (pt.name || PART_KINDS[pt.kind]).trim(), ports: parsePorts(pt.ports), rpm: motorRpm(pt.motor, pt.cart), five: pt.motor === '5.5' });
+  for (const a of armsOf(p)) { const ap = armHow(a) === 'passive' ? '' : armPortOf(a); if (/^\d+$/.test(ap)) groups.push({ what: (a.name || 'Toggle mechanism').trim(), ports: [{ port: +ap, rev: false }], rpm: 0 }); }
   const adis = [];     // { what, port, type: 'out' | 'in' | 'pot' }
   if (adiPort(W.claw)) adis.push({ what: 'claw', port: adiPort(W.claw), type: 'out' });
+  for (const a of armsOf(p)) { const ap = armHow(a) === 'passive' ? '' : armPortOf(a); if (/^[A-H]$/.test(ap)) adis.push({ what: (a.name || 'Toggle mechanism').trim(), port: ap, type: 'out' }); }
   for (const pt of parts) {
     if (pt.kind === 'piston' && adiPort(pt.port)) adis.push({ what: (pt.name || 'Piston').trim(), port: adiPort(pt.port), type: 'out' });
     if (pt.kind === 'sensor' && SENSOR_TYPES[pt.sensor] && SENSOR_TYPES[pt.sensor].adi && adiPort(pt.port)) adis.push({ what: (pt.name || SENSOR_TYPES[pt.sensor].name).trim(), port: adiPort(pt.port), type: pt.sensor === 'pot' ? 'pot' : 'in' });
@@ -1912,7 +1953,7 @@ function robotWiringCheck(lines, warn) {
     const missing = g.ports.filter(x => !code.motors[x.port]);
     if (!g.drive) lines.push(`  ${g.what}: ${g.ports.map(x => P(x.port)).join(', ')}${found.length ? ' — ' + [...new Set(found.map(x => nm(code.motors[x.port])))].join(', ') : ''}`);
     if (missing.length) warn.push(`This robot's ${g.what} has a motor on ${missing.map(x => P(x.port)).join(', ')}, but your code doesn't create a motor on ${missing.length > 1 ? 'those ports' : 'that port'}${found.length ? ` — the ${g.what} will be weaker` : ` — the ${g.what} won't move`}.`);
-    for (const x of found) { const d = code.motors[x.port]; if (d.gear && d.gear !== g.rpm) warn.push(`${nm(d)} (${P(x.port)}) is set to the ${d.gear} rpm cartridge in your code, but on this robot that motor ${g.five ? 'is a 5.5 W motor (always 200 rpm)' : `has a ${g.rpm} rpm cartridge`} — speeds and distances will be off.`); }
+    for (const x of found) { const d = code.motors[x.port]; if (d.gear && g.rpm && d.gear !== g.rpm) warn.push(`${nm(d)} (${P(x.port)}) is set to the ${d.gear} rpm cartridge in your code, but on this robot that motor ${g.five ? 'is a 5.5 W motor (always 200 rpm)' : `has a ${g.rpm} rpm cartridge`} — speeds and distances will be off.`); }
     // motors geared together have to turn the same way: (reversed in the code) must match (mounted the other way)
     if (!g.drive && found.length > 1) {
       const turn = found.map(x => code.motors[x.port].rev !== x.rev);
@@ -1935,8 +1976,7 @@ function robotWiringCheck(lines, warn) {
   // with the whole robot wired up, anything else in the code is plugged into nothing
   if (hasDriveWiring(p)) {
     const used = new Set(groups.flatMap(g => g.ports.map(x => x.port)).concat(smarts.map(s => s.port)));
-    const arm = p.toggleArm && p.toggleArm.port != null ? String(p.toggleArm.port).toUpperCase() : '';
-    if (/^\d+$/.test(arm)) used.add(+arm);
+    const arm = '';
     for (const [port, d] of Object.entries(code.motors)) if (!used.has(+port)) warn.push(`Your code has ${nm(d)} on ${P(port)}, but nothing is plugged into ${P(port)} on this robot.`);
     for (const [port, d] of Object.entries(code.smart)) if (!used.has(+port) && !(d.type === 'rotation' && (+port === SIM.roles.fwdTracker || +port === SIM.roles.sideTracker))) warn.push(`Your code has a ${d.type} sensor (${nm(d)}) on ${P(port)}, but this robot has nothing on ${P(port)}.`);
     for (const [port, d] of Object.entries(code.adi)) if (!adis.some(a => a.port === port) && port !== arm) warn.push(`Your code uses 3-wire port ${port} (${nm(d)}), but nothing is plugged into ${port} on this robot.`);
@@ -2080,7 +2120,7 @@ function stepRobot(dt) {
   r.x += v * Math.sin(hm) * dt; r.y += v * Math.cos(hm) * dt;
   r.h = ((r.h + w * dt) % 360 + 360) % 360; r.hCont += w * dt;
   r.vl = vl; r.vr = vr;
-  collide(r);
+  collideDt = dt; collide(r);
   // tracking wheels measure actual motion in the robot frame
   const dX = r.x - ox, dY = r.y - oy, rad = r.h * Math.PI / 180;
   const fwd = dX * Math.sin(rad) + dY * Math.cos(rad), side = dX * Math.cos(rad) - dY * Math.sin(rad);
@@ -2112,13 +2152,18 @@ function collideBox(r, b) {
 // (from the .glb when there is one), plus an optional Toggle arm that only reaches when deployed.
 const SIDE_DIR = { front: [0, 1], back: [0, -1], left: [-1, 0], right: [1, 0] };
 function sideHeight(p, side) { const e = p.edgeHeights; return (e && e[side] != null ? e[side] : (p.modelHeight || p.height || 14)) * IN; }
-function toggleArmState() {
-  const a = SIM.preset.toggleArm; if (!a || a.port == null || a.port === '') return null;
-  let up = false;
-  if (/^[A-H]$/i.test(String(a.port))) up = !!physAdi(a.port).value;
-  else { const m = SIM.motors[a.port]; up = !!m && Math.abs(m.pos) >= (a.deploy || 90); }
-  return { up, side: a.side || 'front', reach: (a.reach || 4) * IN, width: 2 * IN };
+// every arm on the robot and whether it is out right now
+function armStates() {
+  return armsOf(SIM.preset).map(a => {
+    const port = armPortOf(a), how = armHow(a); let up = false, rpm = 0;
+    if (how === 'passive') up = true;
+    else if (how === 'wheel') { const m = /^\d+$/.test(port) ? SIM.motors[port] : null; up = !!port; rpm = m ? m.vel : 0; }
+    else if (/^[A-H]$/.test(port)) up = !!physAdi(port).value;
+    else if (port) { const m = SIM.motors[port]; up = !!m && Math.abs(m.pos) >= (+a.deploy || 90); }
+    return { id: a.id, name: a.name || 'Toggle mechanism', how, port, up, rpm, diam: (+a.diam || 2.75) * IN, side: a.side || 'front', reach: (+a.reach || (how === 'wheel' ? 1 : 4)) * IN, width: (+a.width || (how === 'wheel' ? 1 : 2)) * IN };
+  });
 }
+function toggleArmState() { return armStates().find(a => a.up) || armStates()[0] || null; }   // older callers
 // points of the robot at Toggle height, in world coordinates
 function toggleReachPoints(r) {
   const p = SIM.preset, hw = r.W / 2, hl = r.L / 2, pts = [];
@@ -2133,15 +2178,32 @@ function toggleReachPoints(r) {
     const [dx, dy] = SIDE_DIR[L.side];
     for (let k = -2; k <= 2; k++) { const o = k / 2 * L.width / 2; pts.push(toWorld(r, dx ? dx * hw : o, dy ? dy * hl : o)); }
   }
-  const arm = toggleArmState();
-  if (arm && arm.up) {
+  for (const arm of armStates()) {
+    if (!arm.up || !SIDE_DIR[arm.side] || arm.how === 'wheel') continue;
     const [dx, dy] = SIDE_DIR[arm.side], ex = dx ? hw : hl, tip = ex + arm.reach;
     for (let k = -2; k <= 2; k++) { const o = k / 2 * arm.width / 2; pts.push(toWorld(r, dx ? dx * tip : o, dy ? dy * tip : o)); }
   }
   return pts;
 }
+// spinning wheels against a Toggle: { toggleId: mm of wheel surface travel per second (+ = forward) }
+function toggleWheelContacts(r) {
+  const out = {}, hw = r.W / 2, hl = r.L / 2;
+  for (const w of armStates()) {
+    if (w.how !== 'wheel' || !w.up || !SIDE_DIR[w.side]) continue;
+    const [dx, dy] = SIDE_DIR[w.side], tip = (dx ? hw : hl) + w.reach;
+    for (const t of SIM.field.toggles) for (let k = -1; k <= 1; k++) {
+      const o = k / 2 * w.width / 2, c = toWorld(r, dx ? dx * tip : o, dy ? dy * tip : o);
+      const along = t.id === 'N' || t.id === 'S' ? c.x : c.y;
+      const d = t.id === 'N' ? FIELD_HALF - c.y : t.id === 'S' ? c.y + FIELD_HALF : t.id === 'E' ? FIELD_HALF - c.x : c.x + FIELD_HALF;
+      if (d <= TOGGLE_TOL - TOGGLE_FACE && Math.abs(along) < TOGGLE_HALF) { out[t.id] = (out[t.id] || 0) + w.rpm / 60 * Math.PI * w.diam; break; }
+    }
+  }
+  return out;
+}
 function toggleContact(r) {
   const F = SIM.field, pts = toggleReachPoints(r);
+  F.wheelOn = toggleWheelContacts(r);
+  for (const t of F.toggles) if (F.wheelOn[t.id] != null) t.touching = true;
   for (const t of F.toggles) {
     for (const c of pts) {
       const along = t.id === 'N' || t.id === 'S' ? c.x : c.y;
@@ -2155,6 +2217,7 @@ function toggleContact(r) {
     }
   }
 }
+let collideDt = 0.005;
 function collide(r) {
   const F = SIM.field;
   for (const t of F.toggles) t.touching = false;
@@ -2173,9 +2236,13 @@ function collide(r) {
   // SC4: a Toggle is set once it is pushed and no Robot is touching it any more
   for (const t of F.toggles) {
     // a Toggle is a three-sided prism (yellow, red, blue): each push turns it one face, yellow -> red -> blue -> yellow
+    // a spinning wheel against it turns it by how far the wheel's surface travels; it settles on the nearest face
+    const wheel = F.wheelOn && F.wheelOn[t.id];
+    if (wheel != null && SIM.prog && !SIM.prog.stopped) { t.turns = (t.turns || 0) + wheel * collideDt / TOGGLE_FACE_TRAVEL; t.spun = true; }
     if (t.touching && SIM.prog && !SIM.prog.stopped) t.pending = true;
     else if (!t.touching && t.pending) {
-      t.turns++; t.owner = TOGGLE_FACES[t.turns % 3]; t.pending = null;
+      if (t.spun) { t.turns = Math.round(t.turns); t.spun = false; } else t.turns++;
+      t.owner = TOGGLE_FACES[((t.turns % 3) + 3) % 3]; t.pending = null;
       SIM.hooks.event && SIM.hooks.event(`Toggle ${t.id} turned to ${t.owner || 'yellow (neutral)'}`);
     }
   }
@@ -5273,21 +5340,63 @@ const View3D = (() => {
     const robot = new THREE.Group(); scene.add(robot);
     let robotKey = '';
     let wheels = { L: [], R: [] }, roller = null, clawL = null, clawR = null, topPlate = null, bumperMats = [];
-    // Toggle arm: an orange bar at Toggle height that shows only while it is out
-    let armMesh = null;
+    // Arms: an orange bar at Toggle height for each arm, shown only while it is out
+    let armMeshes = [];
     function addArm(p, W, L) {
-      armMesh = null; const a = p.toggleArm; if (!a || !a.port) return;
-      const reach = (a.reach || 4) * IN * M, side = a.side || 'front', y = 0.335;
-      const along = side === 'front' || side === 'back';
-      const g = new THREE.BoxGeometry(along ? 0.05 : reach + 0.04, 0.025, along ? reach + 0.04 : 0.05);
-      armMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xf5a524, roughness: 0.5 })); armMesh.castShadow = true;
-      const off = (along ? L : W) / 2 + reach / 2 - 0.02;
-      armMesh.position.set(side === 'left' ? -off : side === 'right' ? off : 0, y, side === 'front' ? -off : side === 'back' ? off : 0);
-      armMesh.visible = false; robot.add(armMesh);
+      armMeshes = [];
+      for (const a of armsOf(p)) {
+        if (!armPortOf(a) && armHow(a) !== 'passive') continue;
+        if (armHow(a) === 'wheel') {
+          const reach = (+a.reach || 1) * IN * M, wd = (+a.width || 1) * IN * M, rad = (+a.diam || 2.75) * IN * M / 2, side = a.side || 'front', y = 0.335;
+          const g = new THREE.Group(); g.rotation.y = SIDE_ROT[side] || 0;
+          const out = (side === 'left' || side === 'right' ? W : L) / 2 + reach - rad; g.position.set(side === 'left' ? -out : side === 'right' ? out : 0, y, side === 'front' ? -out : side === 'back' ? out : 0);
+          // side rotation was applied to the group, so place along its own -z
+          g.position.set(0, y, 0); g.translateZ(-out);
+          const wheel = new THREE.Group(); g.add(wheel);
+          const tire = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, wd, 22), new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.9 })); tire.rotation.z = Math.PI / 2; tire.castShadow = true; wheel.add(tire);
+          const hub = new THREE.Mesh(new THREE.BoxGeometry(wd * 1.05, rad * 1.5, rad * 0.35), new THREE.MeshStandardMaterial({ color: 0xf5a524, roughness: 0.5 })); wheel.add(hub);
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.015, y - 0.05, 0.015), new THREE.MeshStandardMaterial({ color: 0xc3c9d2, metalness: 0.9, roughness: 0.32 })); post.position.set(-wd / 2 - 0.01, -(y - 0.05) / 2, rad * 0.4); g.add(post);
+          robot.add(g); const port = armPortOf(a);
+          armMeshes.push({ id: a.id, mesh: g, spin: () => { const m = SIM.motors[port]; if (m) wheel.rotation.x = -m.pos * Math.PI / 180; } });
+          continue;
+        }
+        const reach = (+a.reach || 4) * IN * M, wd = (+a.width || 2) * IN * M, side = a.side || 'front', y = 0.335;
+        const along = side === 'front' || side === 'back';
+        const g = new THREE.BoxGeometry(along ? wd : reach + 0.04, 0.025, along ? reach + 0.04 : wd);
+        const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xf5a524, roughness: 0.5 })); mesh.castShadow = true;
+        const off = (along ? L : W) / 2 + reach / 2 - 0.02;
+        mesh.position.set(side === 'left' ? -off : side === 'right' ? off : 0, y, side === 'front' ? -off : side === 'back' ? off : 0);
+        mesh.visible = armHow(a) === 'passive'; robot.add(mesh); armMeshes.push({ id: a.id, mesh });
+      }
     }
     const shapeKey = () => { const p = SIM.preset; return JSON.stringify([p.toggleArm || null, p.intake, p.intakeSide, p.intakeWidth, p.claw, p.clawSide, p.wiring || null, p.parts || null, p.motorsPerSide, p.cartridge]); };
     // stand-ins for parts: drawn when the robot is drawn here, or when a student's model doesn't show them
-    let partUpd = [];
+    let partUpd = [], modelLive = [];
+    // tagged pieces of a student's model: what turns them and what lights them up
+    function linkMotor(link) {
+      const r = SIM.roles || {};
+      if (link === 'intake') return SIM.motors[(r.intake || [])[0]];
+      if (/^part:/.test(link)) {
+        const pt = (SIM.preset.parts || []).find(q => q.id === link.slice(5)); if (!pt) return null;
+        const ports = pt.kind === 'arm' ? [armPortOf(pt)] : parsePorts(pt.ports).map(x => x.port);
+        for (const n of ports) if (SIM.motors[n]) return SIM.motors[n];
+      }
+      return null;
+    }
+    function linkActive(link) {
+      const r = SIM.roles || {};
+      if (link === 'drive') return Math.abs((SIM.robot.vl || 0)) + Math.abs(SIM.robot.vr || 0) > 20;
+      if (link === 'claw') return !!(r.claw && SIM.adi[r.claw] && SIM.adi[r.claw].value);
+      if (link === 'intake') { const m = linkMotor(link); return !!m && Math.abs(m.vel) > 5; }
+      if (/^part:/.test(link)) {
+        const pt = (SIM.preset.parts || []).find(q => q.id === link.slice(5)); if (!pt) return false;
+        if (pt.kind === 'lift') { const st = SIM.lifts && SIM.lifts[pt.id]; return !!st && Math.abs(st.v) > 1; }
+        if (pt.kind === 'piston') { const a = adiPort(pt.port); return !!(a && SIM.adi[a] && SIM.adi[a].value); }
+        if (pt.kind === 'arm') { const a = armStates().find(q => q.id === pt.id); return !!a && (a.how === 'wheel' ? Math.abs(a.rpm) > 5 : a.up && a.how !== 'passive'); }
+        const m = linkMotor(link); return !!m && Math.abs(m.vel) > 5;
+      }
+      return false;
+    }
     const SIDE_ROT = { front: 0, back: Math.PI, left: Math.PI / 2, right: -Math.PI / 2 };
     const cartHex = (type, cart) => type === '5.5' ? 0x8a8f99 : +cart === 600 ? 0x2f6fd6 : +cart === 100 ? 0xd23a3a : 0x2fa84f;
     function motorBox(type, cart, darkMat) {
@@ -5362,7 +5471,7 @@ const View3D = (() => {
       }
     }
     function buildRobot() {
-      robot.clear(); wheels = { L: [], R: [] }; bumperMats = []; roller = null; clawL = clawR = null; topPlate = null; partUpd = [];
+      robot.clear(); wheels = { L: [], R: [] }; bumperMats = []; roller = null; clawL = clawR = null; topPlate = null; partUpd = []; modelLive = [];
       const p = SIM.preset, W = p.width * IN * M, L = p.length * IN * M, wr = p.wheelDiam * IN * M / 2, Wn = p.wiring || {};
       const chassisMat = new THREE.MeshStandardMaterial({ color: 0xc3c9d2, metalness: 0.9, roughness: 0.32 });  // aluminium C-channel
       const darkMat = new THREE.MeshStandardMaterial({ color: 0x1c1f25, roughness: 0.55, metalness: 0.1 });
@@ -5393,7 +5502,7 @@ const View3D = (() => {
       // a student's own .glb replaces the drawn robot; anything they say isn't in the model is drawn on top of it
       const own = deps.getRobotModel ? deps.getRobotModel(p) : null;
       if (own) {
-        robot.add(makeBlob(W * 1.35, L * 1.35)); robot.add(own);
+        robot.add(makeBlob(W * 1.35, L * 1.35)); robot.add(own); modelLive = (own.userData && own.userData.live) || [];
         if (Wn.driveInModel === false) drawDriveMotors();
         if (p.intake && Wn.intakeInModel === false) drawIntake();
         if (p.claw && Wn.clawInModel === false) drawClaw();
@@ -5503,12 +5612,21 @@ const View3D = (() => {
       const sideAngle = (side) => { const ports = side === 'L' ? SIM.roles.L : SIM.roles.R; for (const pt of ports) { const m = SIM.motors[pt]; if (m) return m.pos * (side === 'L' ? 1 : -1) * p.extRatio * Math.PI / 180; } return 0; };
       const aL = sideAngle('L'), aR = sideAngle('R');
       wheels.L.forEach(w => w.rotation.x = -aL); wheels.R.forEach(w => w.rotation.x = -aR);
+      for (const lv of modelLive) {
+        if (lv.kind === 'spin') {
+          let a = 0;
+          if (lv.link === 'drive') a = (lv.side === 'L' ? aL : aR) * (lv.diam ? p.wheelDiam / lv.diam : 1);
+          else { const m = linkMotor(lv.link); if (m) a = m.pos * Math.PI / 180; }
+          lv.pivot.rotation[lv.axis] = -a;
+        }
+        if (lv.link !== 'drive') { const on = linkActive(lv.link); for (const mt of lv.mats) if (mt.emissive) mt.emissive.setHex(on ? 0x5a3a08 : 0x000000); }
+      }
       const im = SIM.motors[SIM.roles.intake[0]]; if (roller && im) roller.rotation.x = -im.pos * Math.PI / 180 * 0.5;
       const clawOn = SIM.roles && SIM.roles.claw && SIM.adi[SIM.roles.claw] && SIM.adi[SIM.roles.claw].value;
       if (clawL) { const tgt = clawOn ? 0.03 : 0.06; clawL.position.x += (-tgt - clawL.position.x) * Math.min(1, dt * 12); clawR.position.x += (tgt - clawR.position.x) * Math.min(1, dt * 12); }
       bumperMats.forEach(m => m.color.setHex(r.alliance === 'blue' ? COL.blue : COL.red));
       for (const u of partUpd) u(dt);
-      if (armMesh) { const st = typeof toggleArmState === 'function' ? toggleArmState() : null; armMesh.visible = !!(st && st.up); }
+      if (armMeshes.length) { const st = armStates(); for (const { id, mesh, spin } of armMeshes) { if (spin) { spin(); continue; } const a = st.find(q => q.id === id); mesh.visible = !!(a && a.up); } }
       // toggles
       for (const ct of cadToggles) { const t = fld.toggles.find(q => q.id === ct.id); if (t) ct.mesh.material.color.setHex(t.owner === 'red' ? COL.red : t.owner === 'blue' ? COL.blue : COL.yellow); }
       for (const m of toggleMeshes) { const t = m._t; const c = t.owner === 'red' ? COL.red : t.owner === 'blue' ? COL.blue : COL.yellow; m.material.color.setHex(c); m.material.emissive && m.material.emissive.setHex(t.pending ? 0x333333 : 0); const horiz = t.id === 'N' || t.id === 'S'; const ang = (t.turns || 0) * 2.094; if (horiz) m.rotation.x += (ang - m.rotation.x) * 0.2; else m.rotation.z += (ang - m.rotation.z) * 0.2; }
@@ -5542,7 +5660,7 @@ const View3D = (() => {
     function setVisible(v) { visible = v; canvas.style.display = v ? 'block' : 'none'; }
     setCamera('orbit');
     loadCAD();
-    return { update, resize, setCamera, setScenery, setVisible, SCENERY_NAMES: Object.fromEntries(Object.entries(SCENERY).map(([k, v]) => [k, v.name])), canvas, get mode() { return camMode; }, get renderCost() { return renderCost; } };
+    return { update, resize, setCamera, setScenery, setVisible, SCENERY_NAMES: Object.fromEntries(Object.entries(SCENERY).map(([k, v]) => [k, v.name])), canvas, get mode() { return camMode; }, get renderCost() { return renderCost; }, get modelLive() { return modelLive; } };
   }
   return { ensureThree, create };
 })();
@@ -5660,12 +5778,190 @@ const RobotModels = (() => {
     if (!c) { load(p.id); return 'loading'; }
     if (c.loading) return 'loading';
     if (c.error) return 'error';
-    return 'ready:' + JSON.stringify(p.model);
+    return 'ready:' + JSON.stringify(p.model) + JSON.stringify(p.modelTags || null);
   }
+  // ---------------------------------------------------------------- pieces
+  // A model is split into its separate pieces: triangles that share corners belong to the same piece.
+  // Files often merge many parts into one mesh (e.g. "Lift #d8321f" = every red part of the lift), so this
+  // is how single parts (a wheel, a motor, a bar) become clickable. Keys are "meshIndex:pieceIndex" and come
+  // out the same every time for the same file, so tags saved on the robot keep pointing at the same pieces.
+  const pieceCache = new Map();          // id + model settings -> result
+  const meshesOf = (root) => { const out = []; root.traverse(o => { if (o.isMesh && o.geometry && o.geometry.attributes.position) out.push(o); }); return out; };
+  // the 3D loader turns spaces in names into underscores; files merged by colour end in "#rrggbb"
+  const groupOf = (name) => String(name || '').replace(/[\s_]*#[0-9a-f]{6}$/i, '').replace(/_/g, ' ').replace(/(\s*v\d+)?(:\d+)?(\s*\(\d+\))?$/, '').replace(/\s+/g, ' ').trim() || 'Model';
+  const nameChain = (o) => { const n = []; for (let q = o; q; q = q.parent) if (q.name) n.push(q.name); return n.join(' / '); };
+  function splitMesh(mesh) {
+    const g = mesh.geometry, pos = g.attributes.position, n = pos.count;
+    const idx = g.index ? g.index.array : Array.from({ length: n }, (_, i) => i);
+    const tris = Math.floor(idx.length / 3);
+    if (!g.boundingBox) g.computeBoundingBox();
+    const bb = g.boundingBox, eps = Math.max(1e-9, bb.max.distanceTo(bb.min) * 2e-6);
+    // weld corners at the same place (files repeat corners for sharp edges)
+    const weld = new Int32Array(n), seen = new Map();
+    for (let i = 0; i < n; i++) {
+      const k = Math.round(pos.getX(i) / eps) + ',' + Math.round(pos.getY(i) / eps) + ',' + Math.round(pos.getZ(i) / eps);
+      let w = seen.get(k); if (w === undefined) { w = seen.size; seen.set(k, w); } weld[i] = w;
+    }
+    const parent = new Int32Array(seen.size); for (let i = 0; i < parent.length; i++) parent[i] = i;
+    const find = (a) => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
+    const join = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[b] = a; };
+    for (let t = 0; t < tris; t++) { const a = weld[idx[3 * t]], b = weld[idx[3 * t + 1]], c = weld[idx[3 * t + 2]]; join(a, b); join(a, c); }
+    const byRoot = new Map(), order = [];
+    for (let t = 0; t < tris; t++) { const r = find(weld[idx[3 * t]]); let l = byRoot.get(r); if (!l) { l = []; byRoot.set(r, l); order.push(l); } l.push(t); }
+    return order;   // pieces in order of their first triangle
+  }
+  // what a piece probably is, from its name (VEX CAD library names) or else its size and shape
+  const STD_WHEELS = [2, 2.75, 3.25, 4];
+  function guess(names, dims, group) {
+    const t = names;
+    if (/V5 Motor.*5\.5\s*W/i.test(t)) return { what: 'motor55', label: 'V5 Motor (5.5W)', by: 'name' };
+    if (/V5 (Smart )?Motor/i.test(t)) return { what: 'motor11', label: 'V5 Motor (11W)', by: 'name' };
+    const sensors = [[/Distance Sensor/i, 'Distance sensor'], [/Inertial Sensor/i, 'Inertial sensor'], [/Optical Sensor/i, 'Optical sensor'], [/Rotation Sensor/i, 'Rotation sensor'], [/GPS Sensor/i, 'GPS sensor'], [/Vision Sensor/i, 'Vision sensor'], [/Limit Switch/i, 'Limit switch'], [/Bumper Switch/i, 'Bumper'], [/Potentiometer/i, 'Potentiometer'], [/Optical Shaft Encoder/i, 'Shaft encoder']];
+    for (const [re, l] of sensors) if (re.test(t)) return { what: 'sensor', label: l, by: 'name' };
+    if (/Pneumatic Cylinder|Stroke Pneumatic/i.test(t)) return { what: 'cylinder', label: 'Pneumatic cylinder', by: 'name' };
+    if (/V5 Brain/i.test(t)) return { what: 'brain', label: 'V5 Brain', by: 'name' };
+    if (/V5 Battery/i.test(t)) return { what: 'battery', label: 'V5 Battery', by: 'name' };
+    let m = t.match(/(\d+(?:\.\d+)?)\s*(?:in(?:ch)?\s*)?(?:AS |Legacy )?(Omni|Traction|Mecanum|Flex Wheel|OD Flex Wheel)/i);
+    if (m) return { what: 'wheel', label: `${m[1]}" ${m[2].replace(/OD /i, '')} wheel`, diam: +m[1], by: 'name' };
+    if (/Mecanum/i.test(t)) return { what: 'wheel', label: 'Mecanum wheel', by: 'name' };
+    m = t.match(/(\d+)\s*T\s*(Gear|Sprocket)/i); if (m) return { what: 'gear', label: `${m[1]}-tooth ${m[2].toLowerCase()}`, teeth: +m[1], by: 'name' };
+    // by size (dims in mm, largest first). Approximate: shown with a question mark.
+    const [a, b, c] = dims, near = (x, y, tol) => Math.abs(x - y) <= y * tol;
+    if (near(a, 69, 0.08) && near(b, 43, 0.1) && near(c, 38, 0.15)) return { what: 'motor11', label: 'V5 Motor (11W)?', by: 'size' };
+    if (near(a, 140, 0.06) && near(b, 99, 0.08)) return { what: 'brain', label: 'V5 Brain?', by: 'size' };
+    if (near(a, b, 0.05) && c < a * 0.6 && a > 40 && a < 115) {
+      const d = a / 25.4, w = STD_WHEELS.find(s => Math.abs(d - s) <= s * 0.06);
+      if (w) return { what: 'wheel', label: `${w}" wheel?`, diam: w, by: 'size' };
+    }
+    if (/pneum/i.test(group) && near(b, c, 0.15) && b < 25 && a > 2.5 * b) return { what: 'cylinder', label: 'Pneumatic cylinder?', by: 'size' };
+    return null;
+  }
+  function pieces(p) {
+    const c = p && p.model && cache.get(p.id); if (!c || !c.scene) return null;
+    const ck = p.id + '|' + JSON.stringify([p.model.units, p.model.yaw, p.model.zUp, p.model.file]);
+    if (pieceCache.has(ck)) return pieceCache.get(ck);
+    const { obj } = prepared(c.scene, p.model); obj.updateMatrixWorld(true);
+    const list = [], groups = new Map(), v = new THREE.Vector3();
+    meshesOf(obj).forEach((mesh, mi) => {
+      const parts = splitMesh(mesh), g = mesh.geometry, pos = g.attributes.position, idx = g.index ? g.index.array : null;
+      const gname = groupOf(mesh.name || (mesh.parent && mesh.parent.name)), names = nameChain(mesh);
+      parts.forEach((tris, ci) => {
+        const box = new THREE.Box3();
+        for (const t of tris) for (let k = 0; k < 3; k++) { const vi = idx ? idx[3 * t + k] : 3 * t + k; v.fromBufferAttribute(pos, vi).applyMatrix4(mesh.matrixWorld); box.expandByPoint(v); }
+        const size = box.getSize(new THREE.Vector3()), mm = [size.x, size.y, size.z].map(x => x * 1000);
+        const dims = [...mm].sort((x, y) => y - x);
+        // a round piece (wheel, roller, gear): two sides about equal; it turns about the third
+        const pairs = [[1, 2, 0], [0, 2, 1], [0, 1, 2]].map(([i, j, k]) => ({ k, d: Math.abs(mm[i] - mm[j]) / Math.max(mm[i], mm[j], 1e-6), m: Math.min(mm[i], mm[j]) }));
+        const round = pairs.filter(q => q.d < 0.06 && q.m > 12).sort((x, y) => x.d - y.d)[0];
+        const pc = { key: mi + ':' + ci, mi, ci, tris, group: gname, names, box, size: mm, center: box.getCenter(new THREE.Vector3()), dims: dims.map(x => Math.round(x)), round: round ? 'xyz'[round.k] : null, diam: round ? round.m : 0, color: mesh.material && mesh.material.color ? '#' + mesh.material.color.getHexString() : '#999999' };
+        pc.guess = guess(names, dims, gname);
+        list.push(pc);
+        if (!groups.has(gname)) groups.set(gname, []); groups.get(gname).push(pc);
+      });
+    });
+    // Wheels made of several pieces (an omni wheel is a hub plus rollers around it): small pieces sitting in
+    // a ring around a round hub ride on that hub and turn with it. Enough of them make the hub a wheel.
+    const AX = { x: 0, y: 1, z: 2 };
+    for (const hub of list) {
+      if (!hub.round || hub.diam < 30) continue;
+      const k = AX[hub.round], o = [0, 1, 2].filter(i => i !== k), r = hub.diam / 2, half = hub.size[k] / 2;
+      const hc = [hub.center.x, hub.center.y, hub.center.z].map(x => x * 1000), riders = [];
+      for (const q of groups.get(hub.group)) {
+        if (q === hub || q.rider || (q.round && q.diam >= 30) || q.dims[0] > r * 1.1) continue;
+        const qc = [q.center.x, q.center.y, q.center.z].map(x => x * 1000);
+        const along = Math.abs(qc[k] - hc[k]), rad = Math.hypot(qc[o[0]] - hc[o[0]], qc[o[1]] - hc[o[1]]);
+        if (along <= half + q.size[k] / 2 && rad >= r * 0.45 && rad <= r * 1.45) riders.push(q);
+      }
+      if (riders.length < 6) continue;
+      hub.riders = riders.map(q => q.key); riders.forEach(q => q.rider = hub.key);
+      const ub = hub.box.clone(); riders.forEach(q => ub.union(q.box)); const us = ub.getSize(new THREE.Vector3()), ud = [us.x, us.y, us.z].map(x => x * 1000);
+      const D = Math.max(ud[o[0]], ud[o[1]]) / 25.4, w = STD_WHEELS.find(s2 => Math.abs(D - s2) <= s2 * 0.07);
+      hub.wheelDiam = w || Math.round(D * 100) / 100;
+      if (!hub.guess || hub.guess.by === 'size') hub.guess = { what: 'wheel', label: `${hub.wheelDiam}" ${riders.length >= 10 ? 'omni ' : ''}wheel?`, diam: hub.wheelDiam, by: 'size' };
+    }
+    const out = { list, groups: [...groups.entries()].map(([name, ps]) => ({ name, pieces: ps })), byKey: new Map(list.map(q => [q.key, q])) };
+    pieceCache.set(ck, out); return out;
+  }
+  // what a group of the model is probably part of, from its name
+  function groupSuggest(name) {
+    const n = String(name);
+    if (/drive|chassis|\bbase\b|wheel/i.test(n)) return 'drive';
+    if (/intake|roller|conveyor|hook/i.test(n)) return 'intake';
+    if (/claw|clamp|mogo|grab/i.test(n)) return 'claw';
+    if (/lift|dr4b|4.?bar|elevator|arm/i.test(n)) return 'kind:lift';
+    if (/toggle|wing/i.test(n)) return 'kind:arm';
+    if (/pneum|piston/i.test(n)) return 'kind:piston';
+    if (/frame|structure|electronic|plate|band|brain|battery/i.test(n)) return 'none';
+    return '';
+  }
+  // The link a piece ends up with: its own tag, else its group's
+  function linkOf(p, pc) { const T = p.modelTags || {}; const own = T.pieces && T.pieces[pc.key]; return (own && own.link) || (T.groups && T.groups[pc.group]) || ''; }
+  // only things a motor turns can spin pieces: the drive, the intake, and lifts / motors / motor-driven Toggle mechanisms
+  function motorLink(p, link) {
+    if (link === 'drive' || link === 'intake') return true;
+    if (!/^part:/.test(link)) return false;
+    const pt = (p.parts || []).find(q => q.id === link.slice(5)); if (!pt) return false;
+    return pt.kind === 'motor' || pt.kind === 'lift' || (pt.kind === 'arm' && pt.how !== 'piston' && pt.how !== 'passive' && !/^[A-H]$/i.test(String(pt.port || '')));
+  }
+  // does a piece spin? round pieces (wheels, rollers, gears, sprockets) linked to something a motor turns spin,
+  // unless told not to; in the drive only wheel-sized ones (30 mm and up) do
+  function spinsOf(p, pc, link) {
+    if (!pc.round) return false;
+    const own = p.modelTags && p.modelTags.pieces && p.modelTags.pieces[pc.key];
+    if (own && own.spin != null) return !!own.spin;
+    return motorLink(p, link) && (link !== 'drive' || pc.diam >= 30 || (pc.guess && pc.guess.what === 'wheel'));
+  }
+  // The model for the 3D view. Tagged pieces are cut out into their own meshes: round ones that spin go on a
+  // pivot at their centre (obj.userData.live has what to turn and what to light up, and why).
   function object(p) {
     const c = p && p.model && cache.get(p.id);
     if (!c || !c.scene) return null;
-    return prepared(c.scene, p.model).obj;
+    const { obj } = prepared(c.scene, p.model);
+    const T = p.modelTags; if (!T || (!T.groups && !T.pieces)) return obj;
+    const info = pieces(p); if (!info) return obj;
+    obj.updateMatrixWorld(true);
+    const live = [], meshes = meshesOf(obj);
+    // what happens to each piece: spin on its own pivot, ride on its hub's pivot, light up, or stay as it is
+    const plan = new Map();
+    for (const q of info.list) { const l = linkOf(p, q); if (spinsOf(p, q, l)) plan.set(q.key, { act: 'spin', link: l }); }
+    for (const q of info.list) {
+      if (plan.has(q.key)) continue;
+      const hub = q.rider && plan.get(q.rider);
+      if (hub && hub.act === 'spin') { plan.set(q.key, { act: 'ride', link: hub.link, hub: q.rider }); continue; }
+      const l = linkOf(p, q); if (l && l !== 'none') plan.set(q.key, { act: 'glow', link: l });
+    }
+    const subGeo = (g, tris) => { const idx = g.index ? g.index.array : null, a = new Uint32Array(tris.length * 3); tris.forEach((t, i) => { for (let k = 0; k < 3; k++) a[3 * i + k] = idx ? idx[3 * t + k] : 3 * t + k; }); const ng = new THREE.BufferGeometry(); for (const k in g.attributes) ng.setAttribute(k, g.attributes[k]); ng.setIndex(new THREE.BufferAttribute(a, 1)); return ng; };
+    const cut = new Map();   // key -> mesh cut out of the model
+    meshes.forEach((mesh, mi) => {
+      const ps = info.list.filter(q => q.mi === mi); if (!ps.length) return;
+      const acts = ps.map(q => plan.get(q.key));
+      if (acts.every(a => !a)) return;
+      // the whole mesh only lights up, all for the same part: light it up as one
+      if (acts.every(a => a && a.act === 'glow' && a.link === acts[0].link)) { mesh.material = mesh.material.clone(); live.push({ kind: 'glow', mats: [mesh.material], link: acts[0].link }); return; }
+      const g = mesh.geometry, keep = [];
+      ps.forEach((q, i) => {
+        if (!acts[i]) { keep.push(...q.tris); return; }
+        const m2 = new THREE.Mesh(subGeo(g, q.tris), mesh.material.clone()); m2.castShadow = m2.receiveShadow = true;
+        m2.position.copy(mesh.position); m2.quaternion.copy(mesh.quaternion); m2.scale.copy(mesh.scale); mesh.parent.add(m2); cut.set(q.key, m2);
+      });
+      mesh.geometry = subGeo(g, keep);
+    });
+    obj.updateMatrixWorld(true);
+    const pivots = new Map();
+    for (const q of info.list) {
+      const a = plan.get(q.key), m2 = cut.get(q.key); if (!a || !m2) continue;
+      if (a.act === 'glow') { live.push({ kind: 'glow', mats: [m2.material], link: a.link }); continue; }
+      if (a.act !== 'spin') continue;
+      const pivot = new THREE.Group(); pivot.position.copy(obj.worldToLocal(q.center.clone())); obj.add(pivot); obj.updateMatrixWorld(true); pivot.attach(m2);
+      const lv = { kind: 'spin', pivot, axis: q.round, link: a.link, side: q.center.x < 0 ? 'L' : 'R', mats: [m2.material], diam: q.wheelDiam || (q.guess && q.guess.diam) || q.diam / 25.4 };
+      live.push(lv); pivots.set(q.key, lv);
+    }
+    for (const q of info.list) {
+      const a = plan.get(q.key), m2 = cut.get(q.key); if (!a || a.act !== 'ride' || !m2) continue;
+      const lv = pivots.get(a.hub); if (!lv) continue; obj.updateMatrixWorld(true); lv.pivot.attach(m2); lv.mats.push(m2.material);
+    }
+    obj.userData.live = live;
+    return obj;
   }
   // Top-down picture (front up) for the 2D field and the robot cards.
   function topDown(p, px = 512) {
@@ -5728,7 +6024,7 @@ const RobotModels = (() => {
   }
   async function remove(id) { cache.delete(id); try { await del(id); } catch (e) { } }
   async function copy(fromId, toId) { const b = await getBuf(fromId); if (b) await put(toId, b); }
-  return { add, remove, copy, load, key, object, topDown, preview, prepared, edgeHeights, cache, UNIT, UNIT_NAMES, guessUnits };
+  return { add, remove, copy, load, key, object, topDown, preview, prepared, edgeHeights, cache, UNIT, UNIT_NAMES, guessUnits, pieces, linkOf, spinsOf, groupSuggest, sharedRenderer, meshesOf };
 })();
 
 // ============================================================================
@@ -6123,8 +6419,8 @@ const RobotModels = (() => {
       const wall = { N: 'North', E: 'East', S: 'South', W: 'West' }[id], p = SIM.preset;
       const tall = p.edgeHeights ? Math.max(p.edgeHeights.front, p.edgeHeights.back, p.edgeHeights.left, p.edgeHeights.right) : (p.height || 14);
       conSys(`The robot is against the ${wall} wall under the Toggle, but nothing on it reaches the Toggle (12.1" up, on top of the wall)` +
-        (p.toggleArm ? `. Is the Toggle arm on ${/^\d+$/.test(p.toggleArm.port) ? 'motor port ' + p.toggleArm.port + ' raised' : '3-wire port ' + p.toggleArm.port + ' extended'}, and does it stick out of the side facing the wall?`
-          : `: this robot is ${tall}" tall on that side. Give it a Toggle arm in Robot → Edit robots, or make it taller.`), 'warn');
+        (armsOf(p).length ? `. Is ${armsOf(p).map(a => { const ap = armPortOf(a), how = armHow(a); return `${a.name || 'the Toggle mechanism'} (${how === 'passive' ? 'fixed, always out' : how === 'wheel' ? 'a wheel on motor port ' + ap : how === 'arm' ? 'motor port ' + ap + ', swung out' : '3-wire ' + ap + ', extended'})`; }).join(' or ')} on the side facing the wall${armsOf(p).some(a => armHow(a) === 'arm' || armHow(a) === 'piston') ? ', and is it out' : ''}?`
+          : `: this robot is ${tall}" tall on that side. Give it a Toggle mechanism in Robot → Edit robots → More parts, or make it taller.`), 'warn');
     };
     clearRunMarks();
     $('#console').innerHTML = ''; conLine = null; conCount = 0;
@@ -6581,12 +6877,12 @@ const RobotModels = (() => {
     const [x, y] = P2(r.x, r.y);
     c.save(); c.translate(x, y); c.rotate(r.h * Math.PI / 180);
     drawRobotShape(c, SIM.preset, r.W * K, r.L * K, r.alliance, robotImg(SIM.preset.id), SIM.roles && SIM.roles.claw ? physAdiVal(SIM.roles.claw) : false);
-    const arm = typeof toggleArmState === 'function' ? toggleArmState() : null;
-    if (arm && arm.up) {
+    for (const arm of (typeof armStates === 'function' ? armStates() : [])) {
+      if (!arm.up) continue;
       const W = r.W * K, L = r.L * K, rc = arm.reach * K, wd = arm.width * K;
       c.fillStyle = '#f5a524'; c.strokeStyle = '#1b1e25'; c.lineWidth = 1;
       const R = { front: [-wd / 2, -L / 2 - rc, wd, rc], back: [-wd / 2, L / 2, wd, rc], left: [-W / 2 - rc, -wd / 2, rc, wd], right: [W / 2, -wd / 2, rc, wd] }[arm.side];
-      c.fillRect(...R); c.strokeRect(...R);
+      if (R) { c.fillRect(...R); c.strokeRect(...R); }
     }
     c.restore();
   }
@@ -6655,7 +6951,7 @@ const RobotModels = (() => {
       try {
         await View3D.ensureThree();
         await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));   // let the 'Loading 3D…' label paint first
-        v3 = View3D.create($('#view3dWrap'), { SIM, prefs, getRobotImage: robotImg, getRobotModel: (p) => RobotModels.object(p), robotModelKey: (p) => RobotModels.key(p), onCAD: (ok, why) => { conSys(ok ? '3D: loaded the official field CAD models' : `3D: could not load the field CAD models (${why || 'unknown error'}) — showing the simplified field`, ok ? 'sys' : 'err'); $('#statePill').textContent = ok ? (SIM.running ? $('#statePill').textContent : 'Ready') : 'Simplified field'; }, onLowQuality: () => conSys('3D view switched to fast mode (no shadows) to keep the simulation smooth on this computer', 'sys'), onPointerDown: () => { if (!SIM.running) showHint('Switch to 2D (button on the right) to drag the robot or measure. Drag here to orbit, scroll to zoom, right-drag to pan.'); } });
+        v3 = window.__v3 = View3D.create($('#view3dWrap'), { SIM, prefs, getRobotImage: robotImg, getRobotModel: (p) => RobotModels.object(p), robotModelKey: (p) => RobotModels.key(p), onCAD: (ok, why) => { conSys(ok ? '3D: loaded the official field CAD models' : `3D: could not load the field CAD models (${why || 'unknown error'}) — showing the simplified field`, ok ? 'sys' : 'err'); $('#statePill').textContent = ok ? (SIM.running ? $('#statePill').textContent : 'Ready') : 'Simplified field'; }, onLowQuality: () => conSys('3D view switched to fast mode (no shadows) to keep the simulation smooth on this computer', 'sys'), onPointerDown: () => { if (!SIM.running) showHint('Switch to 2D (button on the right) to drag the robot or measure. Drag here to orbit, scroll to zoom, right-drag to pan.'); } });
         v3.setCamera(prefs.cam || 'orbit'); $('#camSel').value = prefs.cam || 'orbit';
       } catch (e) { conSys('Could not load the 3D view: ' + e.message, 'err'); $('#view3dBtn').disabled = false; return set3D(false); }
       $('#view3dBtn').disabled = false; if (!SIM.running) setState('Ready');
@@ -6818,6 +7114,7 @@ const RobotModels = (() => {
       const nmx = esc(pt.name || (pt.kind === 'sensor' ? (SENSOR_TYPES[pt.sensor] || {}).name : PART_KINDS[pt.kind]));
       if (pt.kind === 'lift') { const sp = liftSpec(pt), st = liftState(pt.id); return `<tr><td>${nmx}</td><td><span class="liftBar"><i style="width:${(liftFrac(pt) * 100).toFixed(0)}%"></i></span> ${st.deg.toFixed(0)}° of ${sp.angle}° · ${(liftTopHeight(SIM.preset, pt) / 25.4).toFixed(1)}" high${st.stalled ? ' · <span class="warnTxt">pushing against the end</span>' : ''}</td></tr>`; }
       if (pt.kind === 'motor') { const m = parsePorts(pt.ports).map(x => SIM.motors[x.port]).find(Boolean); return `<tr><td>${nmx}</td><td>${m ? Math.round(m.vel) + ' rpm' : 'not in your code yet'}</td></tr>`; }
+      if (pt.kind === 'arm') { const st = armStates().find(q => q.id === pt.id); return `<tr><td>${nmx}</td><td>${st && st.how === 'passive' ? 'always out' : !st || !st.port ? 'no port set' : st.how === 'wheel' ? Math.round(st.rpm) + ' rpm' : st.up ? 'out' : 'in'}</td></tr>`; }
       if (pt.kind === 'piston') { const a = adiPort(pt.port); return `<tr><td>${nmx}</td><td>${a ? (physAdiVal(a) ? 'out' : 'in') + ' (3-wire ' + a + ')' : 'no port set'}</td></tr>`; }
       const T = SENSOR_TYPES[pt.sensor] || {}, port = T.adi ? adiPort(pt.port) : (parsePorts(pt.port)[0] || {}).port;
       let v = '';
@@ -7155,7 +7452,11 @@ const RobotModels = (() => {
   // ------------------------------------------------------------ robot editor (physical robot only)
   const LS_ROBOTS = 'rrsim.robots.v1';
   function saveCustomRobots() { save(LS_ROBOTS, ROBOT_PRESETS.filter(r => !r.builtIn).map(r => { const c = Object.assign({}, r); delete c.image; return c; })); }
-  for (const r of load(LS_ROBOTS, [])) if (!ROBOT_PRESETS.some(x => x.id === r.id)) ROBOT_PRESETS.push(Object.assign({}, ROBOT_DEFAULTS, r, { builtIn: false }));
+  for (const r of load(LS_ROBOTS, [])) if (!ROBOT_PRESETS.some(x => x.id === r.id)) {
+    const p = Object.assign({}, ROBOT_DEFAULTS, r, { builtIn: false });
+    if (p.toggleArm && p.toggleArm.port != null && p.toggleArm.port !== '') { p.parts = [...(p.parts || []), Object.assign({ id: 'pt' + Math.random().toString(36).slice(2, 9), kind: 'arm', name: 'Toggle arm' }, p.toggleArm)]; }
+    p.toggleArm = null; ROBOT_PRESETS.push(p);
+  }
   function renderRobotSel() {
     for (const sel of [$('#robotSel'), $('#newRobot')]) { const v = sel.value; sel.innerHTML = ''; ROBOT_PRESETS.forEach(p => sel.add(new Option(p.builtIn ? (sel.id === 'robotSel' ? p.short || p.name : p.name) : p.name + (sel.id === 'robotSel' ? '' : ' (custom)'), p.id))); sel.value = ROBOT_PRESETS.some(p => p.id === v) ? v : SIM.preset.id; }
   }
@@ -7182,7 +7483,10 @@ const RobotModels = (() => {
     const r = Object.assign({}, src, { id: 'r' + Date.now().toString(36), name: src.builtIn ? 'My Robot' : src.name + ' copy', builtIn: false, short: undefined, image: null });
     // parts and wiring are copied, not shared with the robot they came from
     r.parts = JSON.parse(JSON.stringify(src.parts || [])); r.wiring = JSON.parse(JSON.stringify(src.wiring || {}));
-    if (src.measured) r.measured = Object.assign({}, src.measured); if (src.toggleArm) r.toggleArm = Object.assign({}, src.toggleArm);
+    if (src.modelTags) r.modelTags = JSON.parse(JSON.stringify(src.modelTags));
+    if (src.measured) r.measured = Object.assign({}, src.measured);
+    if (src.toggleArm && src.toggleArm.port) r.parts.push(Object.assign({ id: 'pt' + Date.now().toString(36) + 'a', kind: 'arm', name: 'Toggle arm' }, src.toggleArm));
+    r.toggleArm = null;
     if (!r.motorTeeth) [r.motorTeeth, r.wheelTeeth] = teethFromRatio(src.extRatio);
     ROBOT_PRESETS.push(r); saveCustomRobots(); renderRobotSel(); editId = r.id; setRobot(r.id); renderRobotModal();
     if (src.model) { r.model = Object.assign({}, src.model); RobotModels.copy(src.id, r.id).then(() => { if (robotImages[src.id]) { robotImages[r.id] = robotImages[src.id]; save(LS.images, robotImages); } saveCustomRobots(); renderRobotModal(); }); }
@@ -7203,8 +7507,180 @@ const RobotModels = (() => {
         <div class="glbBtns"><button class="btn" id="glbTurn" title="Turn so the arrow points at the front of the robot">↻ Turn 90°</button>
           <label class="chk"><input type="checkbox" id="glbZup" ${m.zUp ? 'checked' : ''}> Lying on its side? Stand it up</label></div>
         <div class="note">The orange arrow should point at the <b>front</b> of the robot (where the intake is).</div>
+        ${c && c.scene ? `<div class="glbBtns"><button class="btn primary" id="glbParts" ${p.builtIn ? 'disabled' : ''}>🧩 Parts view: tag the model's parts</button></div>
+        <div class="note">${modelTagSummary(p)}</div>` : ''}
         <div class="glbBtns"><label class="btn" style="display:inline-flex;align-items:center">Replace…<input type="file" id="robotGlb" accept=".glb,model/gltf-binary" hidden></label><button class="btn stop" id="glbRemove">Remove model</button></div>
       </div></div>`;
+  }
+  // ---- Parts view: the robot's model, its pieces, and what each piece is part of
+  const LINK_COLORS = { drive: 0x2fa84f, intake: 0xf5a524, claw: 0xd23ad2, none: 0x5a6270, lift: 0x8b5cf6, arm: 0x22c3e6, motor: 0xf05252, piston: 0xe0e0e0, sensor: 0xb3262b };
+  function linkLabel(p, link) {
+    if (!link) return 'Not tagged';
+    if (link === 'none') return "Doesn't move";
+    if (link === 'drive') return 'Drive'; if (link === 'intake') return 'Intake'; if (link === 'claw') return 'Claw';
+    if (/^part:/.test(link)) { const pt = (p.parts || []).find(q => q.id === link.slice(5)); return pt ? (pt.name || (pt.kind === 'sensor' ? (SENSOR_TYPES[pt.sensor] || {}).name : PART_KINDS[pt.kind])) : 'a removed part'; }
+    if (/^kind:/.test(link)) return 'New ' + PART_KINDS[link.slice(5)].toLowerCase();
+    return link;
+  }
+  function linkColor(p, link) {
+    if (!link) return null; if (LINK_COLORS[link] != null) return LINK_COLORS[link];
+    if (/^part:/.test(link)) { const pt = (p.parts || []).find(q => q.id === link.slice(5)); return pt ? LINK_COLORS[pt.kind] : null; }
+    return null;
+  }
+  function modelTagSummary(p) {
+    const info = RobotModels.pieces(p); if (!info) return '';
+    const n = info.list.filter(q => { const l = RobotModels.linkOf(p, q); return l && l !== 'none'; }).length;
+    const sp = info.list.filter(q => RobotModels.spinsOf(p, q, RobotModels.linkOf(p, q))).length;
+    return `${info.list.length} pieces in ${info.groups.length} groups. ${n ? `${n} tagged as moving parts${sp ? `, ${sp} of them spin` : ''}.` : 'Tag the moving parts so they move in the 3D view.'}`;
+  }
+  function openPartsView(p) {
+    const info = RobotModels.pieces(p); if (!info) return;
+    stopPreview();
+    p.modelTags = p.modelTags || { groups: {}, pieces: {} }; p.modelTags.groups = p.modelTags.groups || {}; p.modelTags.pieces = p.modelTags.pieces || {};
+    const T = p.modelTags;
+    let bg = $('#partsModal'); if (bg) bg.remove();
+    bg = document.createElement('div'); bg.className = 'modalBg open'; bg.id = 'partsModal';
+    bg.innerHTML = `<div class="modal partsModal"><header><h3>Parts view · ${esc(p.name)}</h3><span class="note pvHint">Click pieces on the model (Shift-click adds more). Drag to turn · scroll to zoom · right-drag to move.</span><button class="btn primary" id="pvDone">Done</button></header>
+      <div class="pvBody"><div class="pvList" id="pvList"></div><div class="pvStage"><canvas id="pvCanvas"></canvas><div class="pvLegend" id="pvLegend"></div>
+        <div class="pvTools"><label class="chk"><input type="checkbox" id="pvColors" checked> Color by part</label><button class="btn" id="pvSuggest" title="Tag groups from their names, and wheels in the drive">✨ Use suggestions</button><button class="btn" id="pvClear">Clear all tags</button></div></div>
+        <div class="pvPanel" id="pvPanel"></div></div></div>`;
+    document.body.appendChild(bg);
+    $('#robotModal').classList.remove('open');
+    // ---- the 3D stage: every piece is its own mesh so it can be picked and lit up
+    const c = RobotModels.cache.get(p.id), { obj, size } = RobotModels.prepared(c.scene, p.model);
+    obj.updateMatrixWorld(true);
+    const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.05));
+    const sun = new THREE.DirectionalLight(0xffffff, 0.85); sun.position.set(1, 2, 1.5); scene.add(sun);
+    const span = Math.max(size.x, size.y, size.z);
+    const grid = new THREE.GridHelper(span * 2.2, 12, 0x55606f, 0x343b47); scene.add(grid);
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(span * 0.05, span * 0.13, 3), new THREE.MeshBasicMaterial({ color: 0xf5a524 }));
+    arrow.rotation.x = -Math.PI / 2; arrow.position.set(0, 0.002, -size.z / 2 - span * 0.12); scene.add(arrow);
+    const pieceMesh = new Map(), meshes = RobotModels.meshesOf(obj);
+    meshes.forEach((mesh, mi) => {
+      const g = mesh.geometry, idx = g.index ? g.index.array : Array.from({ length: g.attributes.position.count }, (_, i) => i);
+      for (const q of info.list.filter(x => x.mi === mi)) {
+        const a = new Uint32Array(q.tris.length * 3); q.tris.forEach((t, i) => { a[3 * i] = idx[3 * t]; a[3 * i + 1] = idx[3 * t + 1]; a[3 * i + 2] = idx[3 * t + 2]; });
+        const ng = new THREE.BufferGeometry(); for (const k in g.attributes) ng.setAttribute(k, g.attributes[k]); ng.setIndex(new THREE.BufferAttribute(a, 1));
+        const m = new THREE.Mesh(ng, mesh.material.clone()); m.matrixAutoUpdate = false; m.matrix.copy(mesh.matrixWorld); m.userData.key = q.key;
+        scene.add(m); pieceMesh.set(q.key, m);
+      }
+    });
+    const canvas = $('#pvCanvas'), ctx2d = canvas.getContext('2d'), R = RobotModels.sharedRenderer();
+    const cam = new THREE.PerspectiveCamera(35, 1, 0.005, 50);
+    cam.position.set(span * 1.6, span * 1.3, span * 1.9);
+    const controls = new THREE.OrbitControls(cam, canvas); controls.target.set(0, size.y * 0.4, 0); controls.update();
+    let dirty = true, alive = true; controls.addEventListener('change', () => dirty = true);
+    const fit = () => { const dpr = Math.min(2, window.devicePixelRatio || 1); const w = canvas.clientWidth, h = canvas.clientHeight; if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); cam.aspect = w / Math.max(1, h); cam.updateProjectionMatrix(); dirty = true; } };
+    (function frame() { if (!alive || !canvas.isConnected) return; fit(); if (dirty) { dirty = false; R.setSize(canvas.width, canvas.height, false); R.render(scene, cam); ctx2d.clearRect(0, 0, canvas.width, canvas.height); ctx2d.drawImage(R.domElement, 0, 0); } requestAnimationFrame(frame); })();
+    // ---- selection and colors
+    let sel = new Set(), hover = null, selGroup = null;
+    const colorsOn = () => $('#pvColors').checked;
+    function paint() {
+      for (const [key, m] of pieceMesh) {
+        const q = info.byKey.get(key), l = RobotModels.linkOf(p, q), col = colorsOn() ? linkColor(p, l) : null;
+        const e = m.material.emissive; if (!e) continue;
+        if (sel.has(key)) e.setHex(0x2f6fd6); else if (hover === key) e.setHex(0x555555); else if (col != null && l !== 'none') e.setHex(col).multiplyScalar(0.2); else e.setHex(0);
+      }
+      dirty = true;
+    }
+    const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    const pick = (ev) => { const r = canvas.getBoundingClientRect(); ndc.set((ev.clientX - r.left) / r.width * 2 - 1, -(ev.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, cam); const hit = ray.intersectObjects([...pieceMesh.values()], false)[0]; return hit ? hit.object.userData.key : null; };
+    let down = null;
+    canvas.addEventListener('pointerdown', (ev) => { down = { x: ev.clientX, y: ev.clientY, b: ev.button }; });
+    canvas.addEventListener('pointermove', (ev) => { if (ev.buttons) return; const k = pick(ev); if (k !== hover) { hover = k; paint(); canvas.style.cursor = k ? 'pointer' : 'grab'; } });
+    canvas.addEventListener('pointerup', (ev) => {
+      if (!down || down.b !== 0 || Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 4) { down = null; return; } down = null;
+      const k = pick(ev); selGroup = null;
+      if (ev.shiftKey || ev.ctrlKey || ev.metaKey) { if (k) { sel.has(k) ? sel.delete(k) : sel.add(k); } } else sel = new Set(k ? [k] : []);
+      update();
+    });
+    // ---- the list: groups, and inside each, pieces of the same shape together
+    const sameShape = (ps) => { const m = new Map(); for (const q of ps) { const k = q.dims.join('×') + '|' + ((q.guess && q.guess.label) || ''); if (!m.has(k)) m.set(k, []); m.get(k).push(q); } return [...m.values()].sort((a, b) => (b[0].guess ? 1 : 0) - (a[0].guess ? 1 : 0) || b.length - a.length); };
+    const open = new Set();
+    function renderList() {
+      $('#pvList').innerHTML = info.groups.map((g, gi) => {
+        const gl = T.groups[g.name] || '', sug = RobotModels.groupSuggest(g.name), col = linkColor(p, gl);
+        return `<div class="pvGroup ${selGroup === g.name ? 'sel' : ''}"><div class="pvGHead" data-g="${gi}"><span class="pvTw" data-tw="${gi}">${open.has(gi) ? '▾' : '▸'}</span><span class="pvDot" style="background:${col != null ? '#' + col.toString(16).padStart(6, '0') : 'transparent'}"></span><b>${esc(g.name)}</b><span class="pvN">${g.pieces.length}</span></div>
+          <div class="pvGTag">${gl ? esc(linkLabel(p, gl)) : sug ? `<span class="pvSug">suggested: ${esc(linkLabel(p, sug))}</span>` : '<span class="pvSug">not tagged</span>'}</div>
+          ${open.has(gi) ? `<div class="pvShapes">${sameShape(g.pieces).map(ps => `<div class="pvShape ${ps.every(q => sel.has(q.key)) ? 'sel' : ''}" data-keys="${ps.map(q => q.key).join(',')}"><span class="pvN">×${ps.length}</span> ${ps[0].dims.join(' × ')} mm${ps[0].guess ? ` · <span class="pvGuess ${ps[0].guess.by}">${esc(ps[0].guess.label)}</span>` : ''}</div>`).join('')}</div>` : ''}</div>`;
+      }).join('');
+      $$('#pvList [data-tw]').forEach(el => el.onclick = (ev) => { ev.stopPropagation(); const i = +el.dataset.tw; open.has(i) ? open.delete(i) : open.add(i); renderList(); });
+      $$('#pvList .pvGHead').forEach(el => el.onclick = () => { const g = info.groups[+el.dataset.g]; sel = new Set(g.pieces.map(q => q.key)); selGroup = g.name; update(); });
+      $$('#pvList .pvShape').forEach(el => el.onclick = (ev) => { const ks = el.dataset.keys.split(','); selGroup = null; if (ev.shiftKey || ev.ctrlKey || ev.metaKey) ks.forEach(k => sel.add(k)); else sel = new Set(ks); update(); });
+    }
+    // ---- the right panel: what the selection is part of
+    function linkOptions(cur, inherit) {
+      const parts = (p.parts || []).map(pt => ['part:' + pt.id, (pt.kind === 'sensor' ? (SENSOR_TYPES[pt.sensor] || {}).name : PART_KINDS[pt.kind]) + ': ' + (pt.name || '(no name)')]);
+      const opts = [['', inherit ? 'Same as its group' : 'Not tagged'], ['none', "Doesn't move (frame, electronics…)"], ['drive', 'Drive (wheels spin with the drive)'], ...(p.intake ? [['intake', 'Intake']] : []), ...(p.claw ? [['claw', 'Claw']] : []), ...parts,
+        ['kind:lift', '+ New lift'], ['kind:arm', '+ New Toggle mechanism'], ['kind:motor', '+ New motor (flywheel, roller…)'], ['kind:piston', '+ New piston']];
+      return opts.map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('');
+    }
+    function newPart(kind, name) {
+      const pt = { id: 'pt' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, name: name || '', inModel: true };
+      if (kind === 'lift') Object.assign(pt, { type: 'fourbar', ports: '', motor: '11', cart: 100, motorTeeth: 12, liftTeeth: 60, angle: 90, start: -45, side: 'inside', name: name || 'Lift' });
+      if (kind === 'motor') Object.assign(pt, { ports: '', motor: '11', cart: 200, side: 'front' });
+      if (kind === 'arm') Object.assign(pt, { how: 'arm', port: '', side: 'front', reach: 4, width: 2, deploy: 90, diam: 2.75, name: name || 'Toggle mechanism' });
+      if (kind === 'piston') Object.assign(pt, { port: '', side: 'front', name: name || 'Piston' });
+      p.parts = [...(p.parts || []), pt]; return 'part:' + pt.id;
+    }
+    // something in the model is now this part: it doesn't need a stand-in drawn
+    function markInModel(link) {
+      p.wiring = p.wiring || {};
+      if (link === 'drive') p.wiring.driveInModel = true; if (link === 'intake') p.wiring.intakeInModel = true; if (link === 'claw') p.wiring.clawInModel = true;
+      if (/^part:/.test(link)) { const pt = (p.parts || []).find(q => q.id === link.slice(5)); if (pt) pt.inModel = true; }
+    }
+    function setLink(v) {
+      if (/^kind:/.test(v)) v = newPart(v.slice(5), selGroup || '');
+      if (selGroup) { if (v) T.groups[selGroup] = v; else delete T.groups[selGroup]; for (const k of sel) if (T.pieces[k]) delete T.pieces[k].link; }
+      else for (const k of sel) { T.pieces[k] = Object.assign(T.pieces[k] || {}, { link: v }); if (!v) delete T.pieces[k].link; if (!Object.keys(T.pieces[k]).length) delete T.pieces[k]; }
+      if (v && v !== 'none') markInModel(v);
+      changed();
+    }
+    function renderPanel() {
+      const ks = [...sel], ps = ks.map(k => info.byKey.get(k)).filter(Boolean);
+      if (!ps.length) { $('#pvPanel').innerHTML = `<div class="note">Click a piece on the model, or a group or shape in the list.<br><br>Tag what each part of the robot is: the <b>drive</b> (its wheels spin when the robot drives), the <b>intake</b>, a <b>lift</b>, a <b>Toggle mechanism</b>… Round pieces like wheels and rollers spin with what they're tagged as; other pieces light up when that part is working.</div>`; return; }
+      const links = new Set(ps.map(q => selGroup ? (T.groups[selGroup] || '') : ((T.pieces[q.key] || {}).link || '')));
+      const cur = links.size === 1 ? [...links][0] : '__mixed';
+      const eff = new Set(ps.map(q => RobotModels.linkOf(p, q)));
+      const guesses = [...new Set(ps.map(q => q.guess && q.guess.label).filter(Boolean))];
+      const round = ps.filter(q => q.round), spinning = round.filter(q => RobotModels.spinsOf(p, q, RobotModels.linkOf(p, q)));
+      const wheel = ps.find(q => q.guess && q.guess.what === 'wheel' && q.guess.diam);
+      const groupsIn = [...new Set(ps.map(q => q.group))];
+      $('#pvPanel').innerHTML = `<div class="pvSelHead">${selGroup ? `Group <b>${esc(selGroup)}</b> · ${ps.length} pieces` : `${ps.length} piece${ps.length > 1 ? 's' : ''} selected`}</div>
+        <div class="note">${groupsIn.length === 1 ? 'In ' + esc(groupsIn[0]) : 'In ' + groupsIn.length + ' groups'}${ps.length === 1 ? ` · ${ps[0].dims.join(' × ')} mm` : ''}</div>
+        ${guesses.length ? `<div class="pvGuesses">Looks like: ${guesses.map(g => `<span class="pvGuess ${/\?$/.test(g) ? 'size' : 'name'}">${esc(g)}</span>`).join(' ')}</div>` : ''}
+        <label class="pvLab">${selGroup ? 'This group is part of' : 'Part of'}</label>
+        <select id="pvLink">${cur === '__mixed' ? '<option value="__mixed" selected>(different tags)</option>' : ''}${linkOptions(cur, !selGroup)}</select>
+        ${!selGroup && cur === '' && eff.size === 1 && [...eff][0] ? `<div class="note">From its group: ${esc(linkLabel(p, [...eff][0]))}</div>` : ''}
+        ${round.length ? `<label class="chk pvSpin"><input type="checkbox" id="pvSpin" ${spinning.length === round.length ? 'checked' : ''}> ${round.length === ps.length ? 'Spins' : `The ${round.length} round piece${round.length > 1 ? 's' : ''} spin`} with ${eff.size === 1 && [...eff][0] ? esc(linkLabel(p, [...eff][0])) : 'what it\'s tagged as'}</label>` : ''}
+        ${wheel && [...eff].includes('drive') && Math.abs(wheel.guess.diam - p.wheelDiam) > 0.01 ? `<button class="btn" id="pvWheel">Set the drive wheels to ${wheel.guess.diam}" (now ${p.wheelDiam}")</button>` : ''}
+        <div class="note pvFoot">${selGroup ? 'Tags on single pieces override the group.' : 'Shift-click to add pieces. Tag a whole group from the list.'}</div>`;
+      $('#pvLink').onchange = (e) => { if (e.target.value !== '__mixed') setLink(e.target.value); };
+      if ($('#pvSpin')) $('#pvSpin').onchange = (e) => { for (const q of round) { T.pieces[q.key] = Object.assign(T.pieces[q.key] || {}, { spin: e.target.checked }); } changed(); };
+      if ($('#pvWheel')) $('#pvWheel').onclick = () => { p.wheelDiam = wheel.guess.diam; changed(); };
+    }
+    function renderLegend() {
+      const used = new Set(info.list.map(q => RobotModels.linkOf(p, q)).filter(l => l && l !== 'none'));
+      $('#pvLegend').innerHTML = colorsOn() && used.size ? [...used].map(l => `<span><i style="background:#${(linkColor(p, l) || 0x888888).toString(16).padStart(6, '0')}"></i>${esc(linkLabel(p, l))}</span>`).join('') : '';
+    }
+    function update() { renderList(); renderPanel(); renderLegend(); paint(); }
+    function changed() { saveCustomRobots(); if (SIM.preset.id === p.id) { SIM.preset = p; setRobot(p.id); } update(); }
+    $('#pvColors').onchange = () => { renderLegend(); paint(); };
+    $('#pvSuggest').onclick = () => {
+      for (const g of info.groups) {
+        if (T.groups[g.name]) continue; let s2 = RobotModels.groupSuggest(g.name); if (!s2) continue;
+        if (s2 === 'intake' && !p.intake) p.intake = true; if (s2 === 'claw' && !p.claw) p.claw = true;
+        if (/^kind:/.test(s2)) { const kind = s2.slice(5), same = (p.parts || []).find(q => q.kind === kind && (q.name || '') === g.name); s2 = same ? 'part:' + same.id : newPart(kind, g.name); }
+        T.groups[g.name] = s2; if (s2 !== 'none') markInModel(s2);
+      }
+      changed();
+    };
+    $('#pvClear').onclick = async () => { if (!(await ask({ title: 'Clear all tags', message: 'Remove every tag from this model? Parts you made stay in the robot settings.', ok: 'Clear', danger: true }))) return; p.modelTags = { groups: {}, pieces: {} }; Object.assign(T, p.modelTags); p.modelTags = T; T.groups = {}; T.pieces = {}; changed(); };
+    const close = () => { alive = false; controls.dispose(); bg.remove(); document.removeEventListener('keydown', onKey); renderRobotModal(); $('#robotModal').classList.add('open'); };
+    const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('#askModal.open')) close(); };
+    document.addEventListener('keydown', onKey);
+    $('#pvDone').onclick = close;
+    update();
   }
   async function modelChanged(p) {
     // size and top-down picture follow the model
@@ -7241,6 +7717,7 @@ const RobotModels = (() => {
     if (!c || c.loading) { RobotModels.load(p.id).then(() => { if ($('#robotModal').classList.contains('open') && editId === p.id) renderRobotModal(); }); return; }
     if (c.scene) stopPreview = RobotModels.preview($('#glbPreview'), p);
     $('#glbUnits').onchange = (e) => { p.model.units = e.target.value; modelChanged(p); };
+    if ($('#glbParts')) $('#glbParts').onclick = () => openPartsView(p);
     $('#glbTurn').onclick = () => { p.model.yaw = ((p.model.yaw || 0) + 90) % 360; modelChanged(p); };
     $('#glbZup').onchange = (e) => { p.model.zUp = e.target.checked; modelChanged(p); };
     $('#glbRemove').onclick = async () => {
@@ -7256,7 +7733,6 @@ const RobotModels = (() => {
     const opt = (v, list) => list.map(([val, lab]) => `<option value="${val}" ${String(v) === String(val) ? 'selected' : ''}>${lab}</option>`).join('');
     const num = (k, v, step = 0.25, min = 0, max = 99) => `<input type="number" data-k="${k}" value="${v}" step="${step}" min="${min}" max="${max}" ${ro}>`;
     const wheelRpm = p.cartridge * p.extRatio, top = wheelRpm * Math.PI * p.wheelDiam / 60;
-    const arm = p.toggleArm || {};
     const mechRows = (k) => `<div class="rrow sub"><label>${k === 'intake' ? 'Intake' : 'Claw'} is on the</label><select data-k="${k}Side" ${ro}>${opt(p[k + 'Side'] || 'front', [['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']])}</select></div>
         <div class="rrow sub"><label>It can hold</label><select data-k="${k}Holds" ${ro}>${opt(p[k + 'Holds'] || 'both', [['both', 'Pins and Cups'], ['pins', 'Pins only'], ['cups', 'Cups only']])}</select></div>
         <div class="rrow sub"><label>Opening width (in${k === 'intake' ? ', 0 = full side' : ''})</label>${num(k + 'Width', p[k + 'Width'] || 0, 0.25, 0, 18)}</div>`;
@@ -7286,6 +7762,23 @@ const RobotModels = (() => {
           ${pt.side && pt.side !== 'inside' ? `<div class="rrow sub"><label>Lift width (in)</label><input type="number" ${a('width')} value="${pt.width || 6}" step="0.5" min="1" max="18" ${ro}></div>` : ''}
           <div class="note sub">${sp.type === 'dr4b' ? 'Two four-bars stacked, the top one turning the other way: it rises straight up, quickest when the bars are level. ' : sp.type === 'fourbar' ? 'It rises quickest when the bars are level and slows near the top and bottom. ' : 'It rises the same amount for every degree. '}The motors turn ${(sp.ratio * sp.angle).toFixed(0)}° from the bottom to the top. The lift stops at both ends; with Realistic physics a coasting lift slowly sinks (use hold).</div>`;
       }
+      if (pt.kind === 'arm') {
+        const how = armHow(pt), ap = armPortOf(pt);
+        const motorPorts = Array.from({ length: 21 }, (_, i) => [String(i + 1), 'Motor port ' + (i + 1)]), adiPorts = 'ABCDEFGH'.split('').map(c => [c, '3-wire ' + c]);
+        body += `<div class="rrow sub"><label>How it works</label><select ${a('how')} ${ro}>${opt(how, Object.entries(TOGGLE_HOW))}</select></div>
+          ${how === 'passive' ? '' : `<div class="rrow sub"><label>Port</label><select ${a('port')} ${ro}>${opt(ap, [['', 'None'], ...(how === 'piston' ? adiPorts : motorPorts)])}</select></div>`}
+          <div class="rrow sub"><label>${how === 'wheel' ? 'On the' : 'Sticks out of the'}</label><select ${a('side')} ${ro}>${opt(pt.side || 'front', SIDES)}</select></div>
+          <div class="rrow sub"><label>${how === 'wheel' ? 'Sticks out past the frame (in)' : 'Reach past the frame (in)'}</label><input type="number" ${a('reach')} value="${pt.reach || (how === 'wheel' ? 1 : 4)}" step="0.25" min="0.25" max="12" ${ro}></div>
+          <div class="rrow sub"><label>Width (in)</label><input type="number" ${a('width')} value="${pt.width || (how === 'wheel' ? 1 : 2)}" step="0.25" min="0.25" max="18" ${ro}></div>
+          ${how === 'wheel' ? `<div class="rrow sub"><label>Wheel diameter (in)</label><input type="number" ${a('diam')} value="${pt.diam || 2.75}" step="0.25" min="1" max="6" ${ro}></div>` : ''}
+          ${how === 'arm' ? `<div class="rrow sub"><label>Out after the motor turns (°)</label><input type="number" ${a('deploy')} value="${pt.deploy || 90}" step="5" min="5" max="3600" ${ro}></div>` : ''}
+          <div class="note sub">${!ap && how !== 'passive' ? 'Pick the port it\'s plugged into. ' : ''}${how === 'passive'
+            ? 'Always sticking out. When the robot drives it into a Toggle, it pushes the Toggle one face (yellow → red → blue). Nothing to plug in, so nothing for your code to create.'
+            : how === 'wheel'
+            ? `Pressed against a Toggle, the wheel turns it while it spins: about ${(TOGGLE_FACE_TRAVEL / (Math.PI * (pt.diam || 2.75) * IN) * 360).toFixed(0)}° of wheel per face. Spinning forward goes yellow → red → blue; reverse goes the other way. When the wheel lets go, the Toggle settles on the nearest face.`
+            : how === 'piston' ? 'Out while the piston is extended. Out at the wall, it pushes a Toggle one face (yellow → red → blue).'
+            : 'Out while the motor is turned past that angle. Out at the wall, it pushes a Toggle one face (yellow → red → blue).'} The Toggles are 12.1" to 14.3" up.${how === 'passive' ? '' : ` Your code has to create the ${how === 'piston' ? 'digital out' : 'motor'} on that port.`}</div>`;
+      }
       if (pt.kind === 'motor' || pt.kind === 'piston') body += `<div class="rrow sub"><label>Drawn on the</label><select ${a('side')} ${ro}>${opt(pt.side || 'front', [...SIDES, ['inside', 'Middle']])}</select></div>`;
       if (pt.kind === 'piston') body = `<div class="rrow sub"><label>3-wire port</label><select ${a('port')} ${ro}>${opt(pt.port || '', ADI_OPTS)}</select></div>` + body;
       if (pt.kind === 'sensor') {
@@ -7300,7 +7793,7 @@ const RobotModels = (() => {
           ${!String(pt.on || 'side').startsWith('lift:') ? `<div class="rrow sub"><label>Which side</label><select ${a('side')} ${ro}>${opt(pt.side || 'front', SIDES)}</select></div>` : ''}`;
       }
       body += inModel(a('inModel'), pt.inModel, 'In my 3D model', 'it');
-      return `<div class="partCard"><div class="partHead"><span class="partKind">${pt.kind === 'sensor' ? (SENSOR_TYPES[pt.sensor] || {}).name || 'Sensor' : PART_KINDS[pt.kind]}</span><input type="text" ${a('name')} value="${esc(pt.name || '')}" placeholder="Name (e.g. ${pt.kind === 'lift' ? 'Lift' : pt.kind === 'piston' ? 'Wing' : pt.kind === 'motor' ? 'Flywheel' : 'Back distance'})" ${ro}>${ro ? '' : `<button class="btn partRm" data-prm="${i}" title="Remove this part">✕</button>`}</div>${body}</div>`;
+      return `<div class="partCard"><div class="partHead"><span class="partKind">${pt.kind === 'sensor' ? (SENSOR_TYPES[pt.sensor] || {}).name || 'Sensor' : PART_KINDS[pt.kind]}</span><input type="text" ${a('name')} value="${esc(pt.name || '')}" placeholder="Name (e.g. ${pt.kind === 'lift' ? 'Lift' : pt.kind === 'arm' ? 'Toggle wheel' : pt.kind === 'piston' ? 'Wing' : pt.kind === 'motor' ? 'Flywheel' : 'Back distance'})" ${ro}>${ro ? '' : `<button class="btn partRm" data-prm="${i}" title="Remove this part">✕</button>`}</div>${body}</div>`;
     };
     const warns = [];
     // ports used twice on the robot
@@ -7312,7 +7805,7 @@ const RobotModels = (() => {
       if (pt.kind === 'lift' || pt.kind === 'motor') parsePorts(pt.ports).forEach(x => note('P' + x.port, nmx));
       else if (adiPort(pt.port)) note('A' + adiPort(pt.port), nmx); else if (pt.kind === 'sensor' && parsePorts(pt.port).length) note('P' + parsePorts(pt.port)[0].port, nmx);
       if ((pt.kind === 'lift' || pt.kind === 'motor') && String(pt.ports || '').trim() && !parsePorts(pt.ports).length) warns.push(`${nmx}: "${esc(pt.ports)}" isn't a list of ports 1-21.`); }
-    if (p.toggleArm && p.toggleArm.port) note((/^\d+$/.test(p.toggleArm.port) ? 'P' : 'A') + p.toggleArm.port, 'Toggle arm');
+    for (const a of armsOf(p)) { const ap = armPortOf(a); if (ap) note((/^\d+$/.test(ap) ? 'P' : 'A') + ap, a.name || 'Arm'); }
     for (const [k, list] of Object.entries(usedBy)) if (list.length > 1) warns.push(`${k[0] === 'P' ? 'PORT' + k.slice(1) : '3-wire ' + k.slice(1)} is used by ${list.join(' and ')}.`);
     if ((W.left || W.right) && !hasDriveWiring(p)) warns.push('Fill in both left and right drive ports (or neither).');
     if (p.length > 18 || p.width > 18) warns.push('Starting size is over the 18" limit (SG1).');
@@ -7362,14 +7855,10 @@ const RobotModels = (() => {
         ${[['scrub', 'Wheel scrub (% less turn)', 0, 30, 0.1], ['imuScale', 'Inertial scale error (% , + = reads high)', -5, 5, 0.01], ['drift', 'Inertial drift (°/min, + = clockwise)', -10, 10, 0.01], ['sideDiff', 'Left/right speed difference (%, + = right slower)', -20, 20, 0.1]].map(([k, l, mn, mx, st]) =>
           `<div class="rrow"><label>${l}</label><input type="number" data-k="meas_${k}" value="${(p.measured || {})[k] ?? ''}" placeholder="random" step="${st}" min="${mn}" max="${mx}" ${ro}></div>`).join('')}
       </fieldset>
-      <fieldset><legend>Reaching the Toggles</legend>
+      <fieldset><legend>Height (reaching the Toggles)</legend>
         ${p.edgeHeights ? `<div class="rrow"><label>Height at each side (from the model)</label><span class="note">front ${p.edgeHeights.front}" · back ${p.edgeHeights.back}" · left ${p.edgeHeights.left}" · right ${p.edgeHeights.right}"</span></div>`
           : `<div class="rrow"><label>Robot height (in)</label>${num('height', p.height || 14, 0.25, 4, 24)}</div>`}
-        <div class="rrow"><label>Toggle arm port</label><select data-k="armPort" ${ro}>${opt(arm.port ?? '', [['', 'None'], ...'ABCDEFGH'.split('').map(c => [c, '3-wire ' + c + ' (piston)']), ...Array.from({ length: 21 }, (_, i) => [String(i + 1), 'Motor port ' + (i + 1)])])}</select></div>
-        ${arm.port ? `<div class="rrow"><label>Arm sticks out of the</label><select data-k="armSide" ${ro}>${opt(arm.side || 'front', [['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']])}</select></div>
-        <div class="rrow"><label>Reach past the frame (in)</label>${num('armReach', arm.reach || 4, 0.25, 0.5, 12)}</div>
-        ${/^\d+$/.test(arm.port) ? `<div class="rrow"><label>Up after the motor turns (°)</label>${num('armDeploy', arm.deploy || 90, 5, 5, 3600)}</div>` : ''}` : ''}
-        <div class="note" style="grid-column:1/3">The Toggles sit on top of the wall, 12.1" to 14.3" off the floor. A side of the robot at least 12.1" tall touches one when it is pressed against the wall under it; a shorter robot needs an arm${arm.port ? (/^\d+$/.test(arm.port) ? ' (up while the motor is turned past that angle)' : ' (out while the piston is extended)') : ''}. Your code still has to declare the ${arm.port ? (/^\d+$/.test(arm.port) ? 'motor' : 'digital out') : 'arm\'s device'} on that port.</div>
+        <div class="note" style="grid-column:1/3">The Toggles sit on top of the wall, 12.1" to 14.3" off the floor. A side of the robot at least 12.1" tall touches one when it is pressed against the wall under it. A shorter robot needs a <b>Toggle mechanism</b> (an arm, a piston, a spinning wheel or a fixed passive one) or a lift at the edge: add them in More parts below${armsOf(p).length ? ': this robot has ' + armsOf(p).map(a => esc(a.name || 'an arm')).join(', ') : ''}.</div>
       </fieldset>
       <fieldset><legend>Sensor mounting</legend>
         <div class="rrow"><label>Distance sensor faces</label><select data-k="distanceMount" ${ro}>${opt(p.distanceMount, [['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']])}</select></div>
@@ -7421,6 +7910,7 @@ const RobotModels = (() => {
       if (el.type === 'number' && v !== '') { v = parseFloat(v); if (!isFinite(v)) return; }
       pt[k] = v;
       if (k === 'sensor') { pt.port = ''; pt.on = ''; }
+      if (k === 'how') { const ap = armPortOf(pt); if (v === 'passive' || (v === 'piston') !== /^[A-H]$/.test(ap)) pt.port = ''; if (v === 'wheel') { pt.reach = pt.reach > 2 ? 1 : pt.reach; pt.width = pt.width > 2 ? 1 : pt.width; } }
       changed();
     }));
     $$('#robotForm [data-padd]').forEach(b => b.onclick = () => {
@@ -7428,6 +7918,7 @@ const RobotModels = (() => {
       const pt = { id: 'pt' + Date.now().toString(36), kind, name: '' };
       if (kind === 'lift') Object.assign(pt, { name: n ? 'Lift ' + (n + 1) : 'Lift', type: 'fourbar', ports: '', motor: '11', cart: 100, motorTeeth: 12, liftTeeth: 60, angle: 90, start: -45, side: 'inside' });
       if (kind === 'motor') Object.assign(pt, { ports: '', motor: '11', cart: 200, side: 'front' });
+      if (kind === 'arm') Object.assign(pt, { name: n ? 'Toggle mechanism ' + (n + 1) : 'Toggle mechanism', how: 'arm', port: '', side: 'front', reach: 4, width: 2, deploy: 90, diam: 2.75 });
       if (kind === 'piston') Object.assign(pt, { port: '', side: 'front' });
       if (kind === 'sensor') Object.assign(pt, { sensor: 'distance', port: '', side: 'back' });
       p.parts = [...(p.parts || []), pt]; changed();
