@@ -1722,10 +1722,22 @@ const motorLag = (type) => type === '5.5' ? 2 : 1;
 // angle, so their height goes with the sine of the bar angle: fast in the middle, slow near the top and bottom.
 // A DR4B is two four-bars stacked, the top one turning the opposite way, so it rises straight up at twice the
 // height of one stage. An elevator (cascade / linear slide) rises the same amount for every degree the motor turns.
-const LIFT_TYPES = { fourbar: 'Four-bar / arm', dr4b: 'Double reverse four-bar (DR4B)', elevator: 'Elevator / linear slides' };
+const LIFT_TYPES = { fourbar: 'Four-bar / arm', dr4b: 'Double reverse four-bar (DR4B)', elevator: 'Linear lift (chain, cascade, slides)' };
+// Linear lifts are often driven by a sprocket pulling a chain: one turn moves the chain (teeth x pitch).
+// VEX High Strength chain: 140 links = 54" (VEX's kit description), about 0.386" per link.
+const CHAIN_PITCH = { hs: 54 / 140 };
+// how far a sprocket-driven linear lift's output turns from bottom to top (degrees), or null
+function linearLiftTurns(p, pt) {
+  if (!pt || pt.type !== 'elevator' || pt.drive !== 'sprocket') return null;
+  const pitch = pt.chain === 'other' ? +pt.pitch : CHAIN_PITCH[pt.chain || 'hs'], teeth = +pt.sprocket || 12;
+  const down = +pt.downHeight || (p && (p.modelHeight || p.height)) || 14, top = +pt.topHeight || down;
+  if (!(pitch > 0) || top <= down) return null;
+  return (top - down) / (teeth * pitch) * 360;
+}
 function liftSpec(pt) {
   const mt = +pt.motorTeeth || 12, lt = +pt.liftTeeth || 60, type = LIFT_TYPES[pt.type] ? pt.type : 'fourbar';
-  return { type, angle: Math.max(5, +pt.angle || 90), start: pt.start === '' || pt.start == null ? (type === 'elevator' ? 0 : -45) : +pt.start, ratio: Math.max(0.05, lt / mt),
+  const chainTurns = typeof SIM !== 'undefined' && SIM.preset ? linearLiftTurns(SIM.preset, pt) : null;   // sprocket + chain: worked out from the heights
+  return { type, angle: chainTurns ? Math.max(5, chainTurns) : Math.max(5, +pt.angle || 90), start: pt.start === '' || pt.start == null ? (type === 'elevator' ? 0 : -45) : +pt.start, ratio: Math.max(0.05, lt / mt),
     top: +pt.topHeight || 0, down: +pt.downHeight || 0, side: pt.side || 'inside', width: (+pt.width || 6) * IN };
 }
 function liftState(id) { SIM.lifts = SIM.lifts || {}; return SIM.lifts[id] || (SIM.lifts[id] = { deg: 0, v: 0, stalled: false }); }
@@ -5979,7 +5991,7 @@ const RobotModels = (() => {
     if (/drive|chassis|\bbase\b|wheel/i.test(n)) return 'drive';
     if (/intake|roller|conveyor|hook/i.test(n)) return 'intake';
     if (/claw|clamp|mogo|grab/i.test(n)) return 'claw';
-    if (/lift|dr4b|4.?bar|elevator|arm/i.test(n)) return 'kind:lift';
+    if (/lift|dr4b|4.?bar|elevator|linear|cascade|slide|arm/i.test(n)) return 'kind:lift';
     if (/toggle|wing/i.test(n)) return 'kind:arm';
     if (/pneum|piston/i.test(n)) return 'kind:piston';
     if (/frame|structure|electronic|plate|band|brain|battery/i.test(n)) return 'none';
@@ -6000,7 +6012,9 @@ const RobotModels = (() => {
     if (!pc.round) return false;
     const own = p.modelTags && p.modelTags.pieces && p.modelTags.pieces[pc.key];
     if (own && own.spin != null) return !!own.spin;
-    if (rigKind(p, link)) return rigKind(p, link) === 'spin+swing' && !!pc.round;   // lifts and arms move their pieces instead
+    const rk = rigKind(p, link), lp = partOf(p, link);
+    if (rk === 'lift' && lp && lp.type === 'elevator') return !!pc.round && pc.diam >= 15;   // a linear lift's sprockets turn; the rest slides
+    if (rk) return rk === 'spin+swing' && !!pc.round;   // lifts and arms move their pieces instead
     return motorLink(p, link) && (link !== 'drive' || pc.diam >= 30 || (pc.guess && pc.guess.what === 'wheel'));
   }
   // ---------------------------------------------------------------- rigs: pieces a motor moves
@@ -6021,7 +6035,7 @@ const RobotModels = (() => {
     if (pt.kind === 'motor') return 'spin+swing';
     return null;
   }
-  const ROLE_NAMES = { still: 'Stays still', bar1: 'Lower bar (swings)', bar2: 'Upper bar (DR4B, swings back)', top: 'Moves with the top', rigid: 'Moves with the nearest bar', swing: 'Turns about the axle' };
+  const ROLE_NAMES = { slide: 'Slides up (carriage)', still: 'Stays still', bar1: 'Lower bar (swings)', bar2: 'Upper bar (DR4B, swings back)', top: 'Moves with the top', rigid: 'Moves with the nearest bar', swing: 'Turns about the axle' };
   // Find the axle by itself: the round piece (usually the gear the motor drives) that the most bars have an end on.
   function autoPivot(p, info, link) {
     const ps = info.list.filter(q => linkOf(p, q) === link); if (!ps.length) return null;
@@ -6042,7 +6056,9 @@ const RobotModels = (() => {
   }
   function pivotOf(p, info, link) { const pt = partOf(p, link), T = p.modelTags || {}; return (pt && T.pivots && T.pivots[pt.id]) || autoPivot(p, info, link); }
   function buildRig(p, info, link) {
-    const pt = partOf(p, link), kind = rigKind(p, link), T = p.modelTags || {}, pv = pt ? pivotOf(p, info, link) : null;
+    const pt = partOf(p, link), kind = rigKind(p, link), T = p.modelTags || {};
+    const linear = kind === 'lift' && liftSpec(pt).type === 'elevator';
+    const pv = pt ? (linear ? (pivotOf(p, info, link) || { at: [0, 0, 0], axis: 'x', auto: true, none: true }) : pivotOf(p, info, link)) : null;
     if (!kind || !pv) return null;
     const P = new THREE.Vector3(...pv.at), A = AXV[pv.axis] || AXV.x, roles = new Map();
     const pieces = info.list.filter(q => linkOf(p, q) === link && !(kind === 'spin+swing' && q.round && spinsOf(p, q, link)));
@@ -6051,7 +6067,10 @@ const RobotModels = (() => {
     const planeDist = (x) => { const d = x.clone().sub(P); return d.sub(A.clone().multiplyScalar(d.dot(A))).length(); };
     if (kind !== 'lift' || liftSpec(pt).type === 'elevator') {
       // everything turns about the axle (arm / motor part) or slides up (elevator), unless told to stay
-      for (const q of pieces) roles.set(q.key, { role: own(q) === 'still' ? 'still' : (kind === 'lift' ? 'slide' : 'swing') });
+      // a linear lift: upright rails and towers stay, the chain stays (it loops), the carriage slides up
+      const same = {}; for (const q of pieces) { const k2 = q.dims.join('x'); same[k2] = (same[k2] || 0) + 1; }
+      const railOrChain = (q) => (q.pca && q.pca.len >= 0.07 && q.pca.len >= 3 * q.pca.width && Math.abs(q.pca.dir[1]) > 0.85) || (q.dims[0] < 25 && same[q.dims.join('x')] >= 10);
+      for (const q of pieces) { const o = own(q); roles.set(q.key, { role: o === 'still' ? 'still' : o === 'slide' ? 'slide' : kind === 'lift' ? (railOrChain(q) ? 'still' : 'slide') : 'swing' }); }
       // which way is "out / up" for an arm: the way that lifts the pieces' middle
       let sign = 1;
       if (kind === 'swing') { const c = new THREE.Vector3(); pieces.forEach(q => c.add(q.center)); c.multiplyScalar(1 / Math.max(1, pieces.length)); const r = c.clone().sub(P).applyAxisAngle(A, 0.1).add(P); sign = r.y >= c.y ? 1 : -1; }
@@ -7795,7 +7814,7 @@ const RobotModels = (() => {
     let any = false;
     const newPartFor = (kind, name) => {
       const pt = { id: 'pt' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, name, inModel: true };
-      if (kind === 'lift') Object.assign(pt, { type: /dr4b|double/i.test(name) ? 'dr4b' : /elev|slide|cascade/i.test(name) ? 'elevator' : 'fourbar', ports: '', motor: '11', cart: 200, motorTeeth: 12, liftTeeth: 60, angle: 90, start: -45, side: 'inside' });
+      if (kind === 'lift') Object.assign(pt, { drive: 'sprocket', sprocket: 12, chain: 'hs', type: /dr4b|double/i.test(name) ? 'dr4b' : /elev|slide|cascade|linear|chain ?lift/i.test(name) ? 'elevator' : 'fourbar', ports: '', motor: '11', cart: 200, motorTeeth: 12, liftTeeth: 60, angle: 90, start: -45, side: 'inside' });
       if (kind === 'arm') Object.assign(pt, { how: 'arm', port: '', side: 'front', reach: 4, width: 2, deploy: 90, diam: 2.75 });
       if (kind === 'piston') Object.assign(pt, { port: '', side: 'front' });
       p.parts = [...(p.parts || []), pt]; return 'part:' + pt.id;
@@ -8057,7 +8076,14 @@ const RobotModels = (() => {
       const count = rig ? [...rig.roles.values()].filter(r => r.role !== 'still').length : 0;
       const roleCounts = {}; roles.forEach(r => roleCounts[r] = (roleCounts[r] || 0) + 1);
       const ownRoles = new Set(ps.map(q => (T.pieces[q.key] || {}).role || ''));
-      const roleOpts = pt.kind === 'lift' && liftSpec(pt).type !== 'elevator' ? ['still', 'bar1', ...(liftSpec(pt).type === 'dr4b' ? ['bar2'] : []), 'top', 'rigid'] : ['still'];
+      const roleOpts = pt.kind === 'lift' && liftSpec(pt).type !== 'elevator' ? ['still', 'bar1', ...(liftSpec(pt).type === 'dr4b' ? ['bar2'] : []), 'top', 'rigid'] : pt.kind === 'lift' ? ['still', 'slide'] : ['still'];
+      const linear = pt.kind === 'lift' && liftSpec(pt).type === 'elevator';
+      if (linear) return `<div class="pvMotors"><div class="pvLab">How ${esc(pt.name || 'it')} moves</div>
+        <div class="note">A linear lift: the carriage slides straight up. Upright rails and the chain stay where they are; sprockets turn. ${count} piece${count === 1 ? '' : 's'} slide.</div>
+        ${pt.kind === 'lift' ? `<label class="pvLab">In the model, the lift is</label><select id="pvPose"><option value="down" ${(pv && pv.pose) !== 'up' ? 'selected' : ''}>all the way down</option><option value="up" ${(pv && pv.pose) === 'up' ? 'selected' : ''}>all the way up</option></select>` : ''}
+        ${rig ? `<label class="pvLab">Try it</label><input type="range" id="pvTry" min="0" max="100" value="${Math.round((tryLink === link ? tryVal : 0) * 100)}">` : ''}
+        ${rig && ps.length ? `<label class="pvLab">${ps.length > 1 ? 'These pieces' : 'This piece'}</label><select id="pvRole"><option value="" ${ownRoles.size === 1 && ownRoles.has('') ? 'selected' : ''}>Let the simulator decide</option>${roleOpts.map(r => `<option value="${r}" ${ownRoles.size === 1 && ownRoles.has(r) ? 'selected' : ''}>${RobotModels.ROLE_NAMES[r]}</option>`).join('')}</select>` : ''}
+        <button class="btn" id="pvPick" hidden></button></div>`;
       return `<div class="pvMotors"><div class="pvLab">How ${esc(pt.name || 'it')} moves</div>
         ${pv ? `<div class="note">${pv.auto ? '✓ Found the axle it turns on by itself.' : 'Turns on the axle you picked.'} ${count} piece${count === 1 ? '' : 's'} move with it.</div>`
           : `<div class="note">The simulator couldn't find the axle it turns on. Pick it: click the gear or the joint it swings on.</div>`}
@@ -8074,7 +8100,7 @@ const RobotModels = (() => {
       const pt = (p.parts || []).find(q => q.id === link.slice(5));
       $('#pvPick').onclick = () => { picking = picking ? null : pt.id; renderPanel(); canvas.style.cursor = picking ? 'crosshair' : 'grab'; };
       if ($('#pvAutoPivot')) $('#pvAutoPivot').onclick = () => { T.pivots = T.pivots || {}; const pose = (T.pivots[pt.id] || {}).pose; delete T.pivots[pt.id]; if (pose === 'up') T.pivots[pt.id] = Object.assign({}, RobotModels.pivotOf(p, info, link) || {}, { pose, auto: true }); changed(); };
-      if ($('#pvPose')) $('#pvPose').onchange = (e) => { T.pivots = T.pivots || {}; const cur = RobotModels.pivotOf(p, info, link); if (cur) { T.pivots[pt.id] = Object.assign({}, cur, { pose: e.target.value }); } changed(); };
+      if ($('#pvPose')) $('#pvPose').onchange = (e) => { T.pivots = T.pivots || {}; const cur = RobotModels.pivotOf(p, info, link) || { at: [0, 0, 0], axis: 'x', auto: true }; T.pivots[pt.id] = Object.assign({}, cur, { pose: e.target.value }); changed(); };
       if ($('#pvTry')) $('#pvTry').oninput = (e) => { tryLink = link; tryVal = +e.target.value / 100; applyTry(); };
       if ($('#pvRole')) $('#pvRole').onchange = (e) => { for (const q of ps) { T.pieces[q.key] = Object.assign(T.pieces[q.key] || {}, { role: e.target.value }); if (!e.target.value) delete T.pieces[q.key].role; if (!Object.keys(T.pieces[q.key]).length) delete T.pieces[q.key]; } changed(); applyTry(); };
     }
@@ -8185,13 +8211,17 @@ const RobotModels = (() => {
         const sp = liftSpec(pt);
         body += `<div class="rrow sub"><label>Kind of lift</label><select ${a('type')} ${ro}>${opt(sp.type, Object.entries(LIFT_TYPES))}</select></div>
           <div class="rrow sub"><label>Gears (motor → lift teeth)</label><span class="pair"><input type="number" ${a('motorTeeth')} value="${pt.motorTeeth || 12}" step="12" min="12" max="84" ${ro}> → <input type="number" ${a('liftTeeth')} value="${pt.liftTeeth || 60}" step="12" min="12" max="84" ${ro}></span></div>
-          <div class="rrow sub"><label>${sp.type === 'elevator' ? 'Output turns (°, bottom to top)' : 'Bars swing up (°, bottom to top)'}</label><input type="number" ${a('angle')} value="${sp.angle}" step="5" min="5" max="3600" ${ro}></div>
+          ${sp.type === 'elevator' ? `<div class="rrow sub"><label>Driven by</label><select ${a('drive')} ${ro}>${opt(pt.drive || 'sprocket', [['sprocket', 'A sprocket pulling a chain'], ['turns', 'I know how far the output turns']])}</select></div>
+            ${(pt.drive || 'sprocket') === 'sprocket' ? `<div class="rrow sub"><label>Sprocket teeth</label><select ${a('sprocket')} ${ro}>${opt(pt.sprocket || 12, [6, 12, 18, 24, 30].map(t => [t, t + ' teeth']))}</select></div>
+              <div class="rrow sub"><label>Chain</label><select ${a('chain')} ${ro}>${opt(pt.chain || 'hs', [['hs', 'High Strength (140 links = 54")'], ['other', 'Other (type its pitch)']])}</select></div>
+              ${pt.chain === 'other' ? `<div class="rrow sub"><label>Chain pitch (in per link)</label><input type="number" ${a('pitch')} value="${pt.pitch || ''}" step="0.005" min="0.05" max="1" ${ro}></div>` : ''}` : ''}` : ''}
+          ${sp.type === 'elevator' && (pt.drive || 'sprocket') === 'sprocket' ? '' : `<div class="rrow sub"><label>${sp.type === 'elevator' ? 'Output turns (°, bottom to top)' : 'Bars swing up (°, bottom to top)'}</label><input type="number" ${a('angle')} value="${sp.angle}" step="5" min="5" max="3600" ${ro}></div>`}
           ${sp.type === 'elevator' ? '' : `<div class="rrow sub"><label>Bars start at (° from level, − = below)</label><input type="number" ${a('start')} value="${sp.start}" step="5" min="-90" max="90" ${ro}></div>`}
           <div class="rrow sub"><label>Height when all the way down (in)</label><input type="number" ${a('downHeight')} value="${pt.downHeight || ''}" placeholder="${p.modelHeight || p.height || 14}" step="0.5" min="0" max="60" ${ro}></div>
           <div class="rrow sub"><label>Height when all the way up (in)</label><input type="number" ${a('topHeight')} value="${pt.topHeight || ''}" placeholder="${p.height || 14}" step="0.5" min="0" max="60" ${ro}></div>
           <div class="rrow sub"><label>Where on the robot</label><select ${a('side')} ${ro}>${opt(pt.side || 'inside', [['inside', 'Inside the frame'], ...SIDES.map(([v, l]) => [v, l + ' edge (can touch a Toggle)'])])}</select></div>
           ${pt.side && pt.side !== 'inside' ? `<div class="rrow sub"><label>Lift width (in)</label><input type="number" ${a('width')} value="${pt.width || 6}" step="0.5" min="1" max="18" ${ro}></div>` : ''}
-          <div class="note sub">${sp.type === 'dr4b' ? 'Two four-bars stacked, the top one turning the other way: it rises straight up, quickest when the bars are level. ' : sp.type === 'fourbar' ? 'It rises quickest when the bars are level and slows near the top and bottom. ' : 'It rises the same amount for every degree. '}The motors turn ${(sp.ratio * sp.angle).toFixed(0)}° from the bottom to the top. The lift stops at both ends; with Realistic physics a coasting lift slowly sinks (use hold).</div>`;
+          <div class="note sub">${sp.type === 'dr4b' ? 'Two four-bars stacked, the top one turning the other way: it rises straight up, quickest when the bars are level. ' : sp.type === 'fourbar' ? 'It rises quickest when the bars are level and slows near the top and bottom. ' : (pt.drive || 'sprocket') === 'sprocket' ? (linearLiftTurns(p, pt) ? `Each sprocket turn pulls the chain ${((+pt.sprocket || 12) * (pt.chain === 'other' ? +pt.pitch || 0 : CHAIN_PITCH.hs)).toFixed(2)}", so it takes ${(linearLiftTurns(p, pt) / 360).toFixed(2)} turns from the bottom to the top. ` : 'Set the heights all the way down and up. ') : 'It rises the same amount for every degree. '}The motors turn ${(sp.ratio * sp.angle).toFixed(0)}° from the bottom to the top. The lift stops at both ends; with Realistic physics a coasting lift slowly sinks (use hold).</div>`;
       }
       if (pt.kind === 'arm') {
         const how = armHow(pt), ap = armPortOf(pt);
@@ -8341,6 +8371,7 @@ const RobotModels = (() => {
       if (el.type === 'number' && v !== '') { v = parseFloat(v); if (!isFinite(v)) return; }
       pt[k] = v;
       if (k === 'sensor') { pt.port = ''; pt.on = ''; }
+      if (pt.kind === 'lift' && pt.type === 'elevator') { if (!pt.drive) pt.drive = 'sprocket'; const t = linearLiftTurns(p, pt); if (t) pt.angle = Math.round(t); }
       if (k === 'how') { const ap = armPortOf(pt); if (v === 'passive' || (v === 'piston') !== /^[A-H]$/.test(ap)) pt.port = ''; if (v === 'wheel') { pt.reach = pt.reach > 2 ? 1 : pt.reach; pt.width = pt.width > 2 ? 1 : pt.width; } }
       changed();
     }));
