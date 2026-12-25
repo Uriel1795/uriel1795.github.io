@@ -227,6 +227,31 @@ body.codeWindow .editorCol { border-right: 0; }
 .chip .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .runbar { display: flex; gap: 6px; padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--line); }
 .btn.icon { width: 32px; padding: 0; }
+/* Match Load wheel */
+#loadWheel { position: fixed; z-index: 95; width: 340px; height: 340px; pointer-events: none; }
+#loadWheel svg { width: 100%; height: 100%; overflow: visible; pointer-events: none; animation: lwIn .14s ease-out; transform-origin: 50% 50%; filter: drop-shadow(0 14px 30px #000a); }
+@keyframes lwIn { from { transform: scale(.82); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+#loadWheel .wedge { pointer-events: all; cursor: pointer; }
+#loadWheel .wedge path.bg { fill: #161a23ee; stroke: #ffffff1f; stroke-width: 1.5; transition: fill .08s; }
+#loadWheel .wedge.hot path.bg { fill: #2b3346f5; stroke: var(--accent); stroke-width: 2.5; }
+#loadWheel .wedge.off { cursor: not-allowed; }
+#loadWheel .wedge.off g.icon { opacity: .28; filter: grayscale(.8); }
+#loadWheel .wedge.off.hot path.bg { stroke: #ff6b6b; }
+#loadWheel .wedge text.num { fill: #ffffff66; font: 700 11px var(--sans); }
+#loadWheel .flip { cursor: pointer; }
+#loadWheel .flip circle { fill: #0f1218; stroke: #ffffff40; stroke-width: 1.2; }
+#loadWheel .flip text { fill: #cfd5df; font: 700 11px var(--sans); pointer-events: none; }
+#loadWheel .flip:hover circle { stroke: var(--accent); }
+#loadWheel .flip.on circle { fill: var(--accent); stroke: var(--accent); }
+#loadWheel .flip.on text { fill: #111; }
+#loadWheel .hub { pointer-events: all; cursor: pointer; }
+#loadWheel .hub circle { fill: #0f1218f5; stroke: #ffffff26; stroke-width: 1.5; }
+#loadWheel .ctr { position: absolute; left: 50%; top: 50%; width: 118px; transform: translate(-50%, -50%); text-align: center; pointer-events: none; color: var(--text); }
+#loadWheel .ctr .t1 { font: 700 10px var(--sans); letter-spacing: .6px; text-transform: uppercase; color: var(--dim); }
+#loadWheel .ctr .t2 { font: 700 13.5px/1.2 var(--sans); margin-top: 4px; }
+#loadWheel .ctr .t3 { font: 11px/1.25 var(--sans); color: var(--muted); margin-top: 4px; }
+#loadWheel .ctr .t3.bad { color: #ff8a8d; }
+#loadWheel .cap { position: absolute; left: 50%; top: 100%; transform: translate(-50%, 6px); width: 330px; text-align: center; font: 11.5px/1.3 var(--sans); color: #e6e9ef; background: #11141bdd; border: 1px solid #ffffff1a; border-radius: 8px; padding: 6px 9px; pointer-events: none; }
 .menu { position: fixed; z-index: 90; min-width: 250px; max-width: 360px; max-height: calc(100vh - 70px); overflow: auto; background: var(--menuBg); border: 1px solid var(--line2); border-radius: 10px; padding: 6px; box-shadow: 0 18px 50px #000b; }
 .menu .mh { padding: 8px 10px 4px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .7px; color: var(--dim); }
 .menu .mi { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; color: var(--text); padding: 6px 10px; border-radius: 6px; font-size: 13px; }
@@ -574,6 +599,7 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
     </div>
   </div>
   <div class="menu" id="menuPanel" hidden></div>
+  <div id="loadWheel" hidden></div>
   <div class="learnView" id="learnView" hidden>
     <aside class="lnav" id="lnav"></aside>
     <div class="lscroll" id="lscroll"><article class="lmain" id="lmain"></article></div>
@@ -3525,14 +3551,15 @@ function freshLoads() { return { red: { cup: MATCH_LOADS, red: MATCH_LOADS, yell
 // A load kind is 'cup', 'pin:<color>' or 'cup+pin:<color>' (the Pin nested in the Cup); <color> is the Pin's
 // non-yellow half (red, blue) or yellow for the yellow/yellow Pin. SG11 lets Cups and Pins go in together or alone.
 const PIN_NAME = { red: 'red/yellow', blue: 'blue/yellow', yellow: 'yellow/yellow' };
-function loadHas(kind) { const m = /pin:(\w+)/.exec(kind || ''); return { cup: /^cup/.test(kind || ''), pin: m ? m[1] : null }; }
-function loadLabel(kind) { const h = loadHas(kind); return h.cup && h.pin ? `Cup + ${PIN_NAME[h.pin]} Pin` : h.pin ? `${PIN_NAME[h.pin]} Pin only` : 'Cup only'; }
-const LOAD_KINDS = new Proxy({}, { get: (_, k) => typeof k === 'string' && (k === 'cup' || /^(cup\+)?pin:(red|blue|yellow)$/.test(k)) ? loadLabel(k) : undefined });
+function loadHas(kind) { const k = kind || '', m = /pin:(\w+)/.exec(k); return { cup: /^cup/.test(k), pin: m ? m[1] : null, inv: /\/inv$/.test(k) }; }
+// '/inv' at the end turns the Pin over (yellow half up: yellow/blue instead of blue/yellow), or for a lone Cup puts the clear side up
+const pinLabel = (c, inv) => inv && c !== 'yellow' ? `yellow/${c}` : PIN_NAME[c];
+function loadLabel(kind) { const h = loadHas(kind); return h.cup && h.pin ? `Cup + ${pinLabel(h.pin, h.inv)} Pin` : h.pin ? `${pinLabel(h.pin, h.inv)} Pin only` : h.inv ? 'Cup only (clear side up)' : 'Cup only'; }
+const LOAD_KINDS = new Proxy({}, { get: (_, k) => typeof k === 'string' && /^(cup|(cup\+)?pin:(red|blue|yellow))(\/inv)?$/.test(k) ? loadLabel(k) : undefined });
 // which Pin colors the menu offers for Loader i in the current mode
 function loadColors(i) {
   const l = SIM.field && SIM.field.loaders[i]; if (!l) return [];
   if (isSkills()) return ['red', 'blue'];
-  if (SIM.match.mode === 'free') return ['red', 'blue', 'yellow'];
   return [l.color, 'yellow'];
 }
 const loaderUsable = (i) => !(isSkills() && SIM.field && SIM.field.loaders[i] && SIM.field.loaders[i].color !== 'red');
@@ -3573,8 +3600,8 @@ function loaderBlock(i, kind = 'cup+pin:' + ((SIM.field && SIM.field.loaders[i] 
 function placeLoad(i, kind) {
   const F = SIM.field, l = F && F.loaders[i]; if (!l || l.raised) return;
   const h = loadHas(kind), items = [];
-  if (h.cup) items.push(cupItem(false));
-  if (h.pin) items.push(pinItem('yellow', h.pin));   // colored half up, as drawn at the Alliance Station
+  if (h.cup) items.push(cupItem(!h.pin && h.inv));   // gray side up, unless a lone Cup is turned over
+  if (h.pin) items.push(h.inv ? pinItem(h.pin, 'yellow') : pinItem('yellow', h.pin));   // colored half up (as at the Alliance Station) unless turned over
   if (!items.length) return;
   const st = makeStack(l.x, l.y, items); st.loader = i;
   F.elements.push(st); l.raised = true; l.used = (l.used || 0) + 1;
@@ -10710,7 +10737,96 @@ const RobotModels = (() => {
       : 'Head-to-head (SG11): only your own Alliance\'s Loaders, only in the Driver Controlled Period; 10 Cups, 10 Pins and 1 yellow/yellow Pin each.' });
     return out;
   };
-  function showLoaderMenu(i, x, y) { loaderMenuIdx = i; showMenu('loader', { getBoundingClientRect: () => ({ left: x, bottom: y, top: y, right: x }) }); }
+  function showLoaderMenu(i, x, y) {
+    const l = SIM.field && SIM.field.loaders[i]; if (!l) return;
+    if (!l.raised && loaderUsable(i)) return showLoadWheel(i, x, y);
+    loaderMenuIdx = i; showMenu('loader', { getBoundingClientRect: () => ({ left: x, bottom: y, top: y, right: x }) });
+  }
+  // ---- Match Load wheel: five wedges around the click, each with a picture of what goes into the Loader
+  const PIN_FILL = { red: ['#e8333b', '#a3151a'], blue: ['#2f8cf0', '#14509c'], yellow: ['#ffd23f', '#b58900'] };
+  // side views, drawn in a 0..100 box centered on (50, 50)
+  function pinSvg(color, cx, cy, sc, inv) {
+    let [t, td] = PIN_FILL[color], [y, yd] = PIN_FILL.yellow;
+    if (inv) [t, td, y, yd] = [y, yd, t, td];   // turned over: yellow half on top
+    return `<g transform="translate(${cx},${cy}) scale(${sc}) translate(-50,-50)">
+      <path d="M41 8 Q50 4 59 8 L66 44 L34 44 Z" fill="${t}" stroke="${td}" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M47 10 L45 42" stroke="#ffffff55" stroke-width="3" stroke-linecap="round"/>
+      <rect x="27" y="42" width="46" height="9" rx="4" fill="${t}" stroke="${td}" stroke-width="2.2"/>
+      <rect x="29" y="50" width="42" height="6" rx="3" fill="${y}" stroke="${yd}" stroke-width="2"/>
+      <path d="M34 56 L66 56 L59 92 Q50 96 41 92 Z" fill="${y}" stroke="${yd}" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M45 59 L47 90" stroke="#ffffff66" stroke-width="3" stroke-linecap="round"/></g>`;
+  }
+  // a Cup, gray side up: gray upper half, clear lower half
+  function cupSvg(cx, cy, sc, pinInside, clearUp) {
+    if (clearUp) return `<g transform="translate(${cx},${cy}) scale(${sc}) translate(-50,-50)">
+      <path d="M14 30 L86 30 L80 56 L20 56 Z" fill="#dfe8f3" fill-opacity=".55" stroke="#9aa6b5" stroke-width="2.2" stroke-linejoin="round"/>
+      <ellipse cx="50" cy="30" rx="36" ry="7" fill="#c9d3df" fill-opacity=".6" stroke="#9aa6b5" stroke-width="2.2"/>
+      <path d="M20 56 L80 56 L74 84 Q50 92 26 84 Z" fill="#6b7482" stroke="#3d434d" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M22 34 L26 54" stroke="#ffffffaa" stroke-width="3" stroke-linecap="round"/></g>`;
+    return `<g transform="translate(${cx},${cy}) scale(${sc}) translate(-50,-50)">
+      <path d="M14 30 L86 30 L80 56 L20 56 Z" fill="#6b7482" stroke="#3d434d" stroke-width="2.2" stroke-linejoin="round"/>
+      <ellipse cx="50" cy="30" rx="36" ry="7" fill="${pinInside ? '#2a2f38' : '#4d545f'}" stroke="#3d434d" stroke-width="2.2"/>
+      ${pinInside ? '' : '<ellipse cx="50" cy="30" rx="24" ry="4" fill="#3a4049"/>'}
+      <path d="M20 56 L80 56 L74 84 Q50 92 26 84 Z" fill="#dfe8f3" fill-opacity=".55" stroke="#9aa6b5" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M26 60 L30 82" stroke="#ffffffaa" stroke-width="3" stroke-linecap="round"/></g>`;
+  }
+  function loadIcon(kind, cx, cy) {
+    const m = /pin:(\w+)/.exec(kind), cup = kind.startsWith('cup'), inv = /\/inv$/.test(kind);
+    if (cup && m) return pinSvg(m[1], cx, cy - 14, 0.44, inv) + cupSvg(cx, cy + 10, 0.5, true);   // Pin nested in the Cup
+    if (m) return pinSvg(m[1], cx, cy, 0.58, inv);
+    return cupSvg(cx, cy, 0.6, false, inv);
+  }
+  let wheel = null;
+  function closeWheel() { if (!wheel) return; $('#loadWheel').hidden = true; $('#loadWheel').innerHTML = ''; window.removeEventListener('keydown', wheel.onKey, true); document.removeEventListener('pointerdown', wheel.onDown, true); wheel = null; }
+  function showLoadWheel(i, x, y) {
+    closeMenu(); closeWheel();
+    const F = SIM.field, l = F.loaders[i], kinds = loadKinds(i).slice(0, 5), N = kinds.length;
+    const box = $('#loadWheel'), S = 340, C = S / 2, R1 = 58, R2 = 160, gap = 0.035;
+    const where = `${l.color === 'red' ? 'Red' : 'Blue'} Loader · ${l.y > 0 ? 'far' : 'near'} ${l.x < 0 ? 'left' : 'right'}`;
+    const pt = (r, a) => [C + r * Math.sin(a), C - r * Math.cos(a)];
+    const opts = kinds.map((k) => ({ base: k, inv: false, get kind() { return this.base + (this.inv ? '/inv' : ''); }, get label() { return loadLabel(this.kind); }, why: loaderBlock(i, k), canFlip: !/pin:yellow/.test(k) }));
+    let svg = `<svg viewBox="0 0 ${S} ${S}" xmlns="http://www.w3.org/2000/svg">`;
+    opts.forEach((o, n) => {
+      const a0 = (n - 0.5) / N * Math.PI * 2 + gap, a1 = (n + 0.5) / N * Math.PI * 2 - gap, mid = n / N * Math.PI * 2;
+      const [x0, y0] = pt(R2, a0), [x1, y1] = pt(R2, a1), [x2, y2] = pt(R1, a1), [x3, y3] = pt(R1, a0);
+      const [ix, iy] = pt((R1 + R2) / 2 - 2, mid), [nx, ny] = pt(R1 + 13, mid), [fx, fy] = pt(R2 - 15, mid + 0.36);
+      o.ix = ix; o.iy = iy;
+      svg += `<g class="wedge${o.why ? ' off' : ''}" data-n="${n}"><path class="bg" d="M${x0} ${y0} A${R2} ${R2} 0 0 1 ${x1} ${y1} L${x2} ${y2} A${R1} ${R1} 0 0 0 ${x3} ${y3} Z"/>
+        <g class="icon">${loadIcon(o.kind, ix, iy)}</g><text class="num" x="${nx}" y="${ny + 4}" text-anchor="middle">${n + 1}</text>
+        ${o.canFlip && !o.why ? `<g class="flip" data-n="${n}"><title>Turn it over</title><circle cx="${fx}" cy="${fy}" r="9"/><text x="${fx}" y="${fy + 4}" text-anchor="middle">⇅</text></g>` : ''}</g>`;
+    });
+    svg += `<g class="hub"><circle cx="${C}" cy="${C}" r="${R1 - 6}"/></g></svg>`;
+    const left = loadPool(i);
+    const counts = left ? (isSkills() ? `Left: ${left.cup} Cups · ${left.red} red · ${left.blue} blue Pins` : `Left: ${left.cup} Cups · ${left[l.color]} ${l.color} · ${left.yellow} yellow Pin`)
+      : (isSkills() ? 'Robot Skills: red Loaders only · free run, no limit' : 'Free run: no limit');
+    box.innerHTML = svg + `<div class="ctr"><div class="t1">${esc(where)}</div><div class="t2">Pick a Match Load</div><div class="t3">${esc(counts)}</div></div>
+      <div class="cap">Click a wedge (or press 1–${N}) · ⇅ turns it over (or Shift + number) · Esc or the middle to cancel</div>`;
+    const px = Math.max(C + 8, Math.min(window.innerWidth - C - 8, x)), py = Math.max(C + 8, Math.min(window.innerHeight - C - 44, y));
+    box.style.left = (px - C) + 'px'; box.style.top = (py - C) + 'px'; box.hidden = false;
+    const t2 = box.querySelector('.t2'), t3 = box.querySelector('.t3');
+    const pick = (n, inv) => { const o = opts[n]; if (!o || o.why) return; if (inv && o.canFlip) o.inv = true; closeWheel(); loaderAdd(i, o.kind); drawField(); };
+    const hint = (o) => o.why || (o.inv ? (o.base === 'cup' ? 'Turned over: clear side up' : 'Turned over: yellow half up') + (o.base.startsWith('cup+') ? ', nested in the Cup' : '') : o.base.startsWith('cup+') ? 'The Pin goes in nested in the Cup' : counts);
+    box.querySelectorAll('.wedge').forEach(w => {
+      const o = opts[+w.dataset.n];
+      w.addEventListener('pointerenter', () => { w.classList.add('hot'); t2.textContent = o.label; t3.textContent = hint(o); t3.classList.toggle('bad', !!o.why); });
+      const fb = w.querySelector('.flip');
+      if (fb) fb.addEventListener('click', (e) => {   // flip only; picking is a click on the wedge itself
+        e.stopPropagation(); o.inv = !o.inv; fb.classList.toggle('on', o.inv);
+        w.querySelector('.icon').innerHTML = loadIcon(o.kind, o.ix, o.iy); t2.textContent = o.label; t3.textContent = hint(o);
+      });
+      w.addEventListener('pointerleave', () => { w.classList.remove('hot'); t2.textContent = 'Pick a Match Load'; t3.textContent = counts; t3.classList.remove('bad'); });
+      w.addEventListener('click', (e) => { e.stopPropagation(); pick(+w.dataset.n); });
+    });
+    box.querySelector('.hub').addEventListener('click', (e) => { e.stopPropagation(); closeWheel(); });
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeWheel(); }
+      else if (/^Digit[1-9]$/.test(e.code) && +e.code.slice(5) <= N) { e.preventDefault(); e.stopPropagation(); pick(+e.code.slice(5) - 1, e.shiftKey); }
+    };
+    const onDown = (e) => { if (!box.contains(e.target) || e.target === box) closeWheel(); };
+    wheel = { onKey, onDown };
+    window.addEventListener('keydown', onKey, true);
+    setTimeout(() => wheel && wheel.onDown === onDown && document.addEventListener('pointerdown', onDown, true), 0);
+  }
   function showMenu(name, anchor) {
     const items = MENUS[name]();
     panel.innerHTML = '';
