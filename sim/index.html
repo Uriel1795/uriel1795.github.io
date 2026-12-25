@@ -2368,11 +2368,21 @@ function inMouth(r, m, e) {
 }
 function mouthPoint(r, side, extra = 35) { const [dx, dy] = MECH_DIR[side]; return toWorld(r, dx * (r.W / 2 + extra), dy * (r.L / 2 + extra)); }
 // where a held item sits, in robot-local mm (for drawing)
-function heldLocal(r, it) {
-  const mine = r.held.filter(h => h.by === it.by), i = mine.indexOf(it), side = (mechSpec(SIM.preset, it.by) || { side: 'front' }).side, [dx, dy] = MECH_DIR[side];
-  const o = (i - (mine.length - 1) / 2) * 90, inset = 60;
-  return dx ? { x: dx * (r.W / 2 - inset), y: o } : { x: o, y: dy * (r.L / 2 - inset) };
+// Where a held item sits on the robot. A mechanism holding a cup and a pin holds them as one piece:
+// the pin sits in the cup (z = how far up it is, in mm). Anything else gets its own spot side by side.
+function heldSlots(r, by) {
+  const mine = r.held.filter(h => h.by === by), cups = mine.filter(h => h.kind === 'cup'), pins = mine.filter(h => h.kind !== 'cup');
+  const slots = cups.map(c => [c]);
+  for (const p of pins) { const s = slots.find(q => q.length === 1 && q[0].kind === 'cup'); if (s) s.push(p); else slots.push([p]); }
+  return slots;
 }
+function heldLocal(r, it) {
+  const slots = heldSlots(r, it.by), si = slots.findIndex(s => s.includes(it)), side = (mechSpec(SIM.preset, it.by) || { side: 'front' }).side, [dx, dy] = MECH_DIR[side];
+  const o = (si - (slots.length - 1) / 2) * 90, inset = 60, z = slots[si].indexOf(it) ? CUP_H - HALF : 0;
+  return dx ? { x: dx * (r.W / 2 - inset), y: o, z } : { x: o, y: dy * (r.L / 2 - inset), z };
+}
+// draw order for held items: cups before the pins sitting in them
+const heldDrawOrder = (r) => r.held.slice().sort((a, b) => (a.kind === 'cup' ? 0 : 1) - (b.kind === 'cup' ? 0 : 1));
 const itemName = (it) => it.kind === 'cup' ? `a cup (${it.clearUp ? 'clear' : 'gray'} side up)` : `a ${it.lo === it.hi ? it.lo : it.hi + '/' + it.lo} pin`;
 // SG6: a Robot may possess at most one Pin and one Cup
 // The simulator lets a robot break it (so students can see what happens) and warns in the Terminal.
@@ -2386,10 +2396,16 @@ function possessionWarning(r, it) {
 }
 function takeInto(r, m) {
   const F = SIM.field;
-  for (const st of F.elements) {
-    if (!inMouth(r, m, st)) continue;
+  // A pin lying on its side is never taken while something standing is in reach, and never once this mechanism
+  // holds a cup (a pin on its side can't end up in the cup): a lift coming down on a cup with a fallen pin beside it
+  // takes only the cup.
+  const holdsCup = r.held.some(h => h.by === m.kind && h.kind === 'cup');
+  const reach = F.elements.filter(st => inMouth(r, m, st) && mechHolds(m, st.items[st.items.length - 1]));
+  const standing = reach.filter(st => st.items[st.items.length - 1].lying === undefined);
+  const order = standing.length ? standing : holdsCup ? [] : reach;
+  for (const st of order) {
     const top = st.items[st.items.length - 1];
-    if (!mechHolds(m, top) || !canTake(r, top)) continue;
+    if (!canTake(r, top)) continue;
     st.items.pop(); delete top.lying; top.by = m.kind; r.held.push(top); r.lastPick = SIM.t;
     possessionWarning(r, top);
     if (!st.items.length) F.elements.splice(F.elements.indexOf(st), 1); else st.r = Math.max(...st.items.map(itemR));
@@ -2417,7 +2433,7 @@ function releaseFrom(r, m, all) {
         SIM.hooks.event && SIM.hooks.event(`Placed a cup with ${itemName(pin)} in it on ${goalName(goal)}`);
         continue;
       }
-      it = list[list.length - 1]; r.held.splice(r.held.indexOf(it), 1); delete it.by; it.lying = it.kind === 'pin';
+      it = list[list.length - 1]; r.held.splice(r.held.indexOf(it), 1); delete it.by; if (it.kind === 'pin') it.lying = 0; else delete it.lying;
       const dx = at.x - goal.x, dy = at.y - goal.y, d = Math.hypot(dx, dy) || 1, out = goal.r + itemR(it) + 6;
       const fx = goal.x + dx / d * out, fy = goal.y + dy / d * out;
       const near = F.elements.find(st => Math.hypot(st.x - fx, st.y - fy) < 45);
@@ -2430,10 +2446,13 @@ function releaseFrom(r, m, all) {
       goal.stack.push(it);
       SIM.hooks.event && SIM.hooks.event(`Placed ${itemName(it)} on ${goalName(goal)}`);
     } else {
-      it = list[list.length - 1]; r.held.splice(r.held.indexOf(it), 1); delete it.by;
+      // a cup held with a pin in it comes out as one piece: the cup lands with the pin still in it
+      const slot = heldSlots(r, m.kind).find(q => q.includes(list[list.length - 1]));
+      const out = slot.length > 1 ? slot : [list[list.length - 1]];
+      for (const h of out) { r.held.splice(r.held.indexOf(h), 1); delete h.by; delete h.lying; }
       const near = F.elements.find(st => Math.hypot(st.x - at.x, st.y - at.y) < 45);
-      if (near) { near.items.push(it); near.r = Math.max(...near.items.map(itemR)); }
-      else F.elements.push(makeStack(at.x, at.y, [it]));
+      if (near) { near.items.push(...out); near.r = Math.max(...near.items.map(itemR)); }
+      else F.elements.push(makeStack(at.x, at.y, out));
     }
   } while (all && mine().length);
 }
@@ -5766,7 +5785,7 @@ const View3D = (() => {
         const sz = st.r * M * 3.2; b.scale.set(sz, 1, sz); b.position.copy(P(st.x, st.y, 0.0015)); b._seen = frameNo;
       }
       stackBlobs.forEach((b, st) => { if (b._seen !== frameNo) { elGroup.remove(b); stackBlobs.delete(st); } });
-      r.held.forEach((it) => { const m = itemMesh(it); const l = heldLocal(r, it), w = toWorld(r, l.x, l.y); m.position.copy(P(w.x, w.y, wr + 0.05 + heldRise(it.by))); m.rotation.set(0, 0, 0); });
+      r.held.forEach((it) => { const m = itemMesh(it); const l = heldLocal(r, it), w = toWorld(r, l.x, l.y); m.position.copy(P(w.x, w.y, wr + 0.05 + heldRise(it.by) + (l.z || 0) * M)); m.rotation.set(0, 0, 0); });
       for (const gl of fld.goals) placeStack(gl.stack, gl.x, gl.y, gl.h * M, gl.stack[0] && gl.stack[0].kind === 'pin');
       itemMeshes.forEach((m, it) => { if (m._seen !== frameNo) { elGroup.remove(m); itemMeshes.delete(it); } });
       // trail
@@ -7210,7 +7229,7 @@ const RobotModels = (() => {
     // elements
     for (const e of F.elements) drawStack(c, e);
     drawRobot(c, SIM.robot);
-    { const r = SIM.robot; r.held.forEach((it) => { const l = heldLocal(r, it), w = toWorld(r, l.x, l.y); const [x, y] = P2(w.x, w.y); drawItem(c, x, y, it, 1, true); }); }
+    { const r = SIM.robot; heldDrawOrder(r).forEach((it) => { const l = heldLocal(r, it), w = toWorld(r, l.x, l.y); const [x, y] = P2(w.x, w.y); drawItem(c, x, y, it, 1, true); }); }
     // measure
     if (measure.on && measure.pt) {
       const r = SIM.robot; const [ax, ay] = P2(r.x, r.y), [bx, by] = P2(measure.pt.x, measure.pt.y);
