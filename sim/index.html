@@ -761,6 +761,13 @@ const Compiler = (() => {
   const OPS3 = ['<<=', '>>=', '...', '->*'];
   const OPS2 = ['::', '->', '<<', '>>', '<=', '>=', '==', '!=', '&&', '||', '++', '--', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^='];
 
+  // template <typename T> ...: JavaScript values aren't typed, so T is read as "any type" and the
+  // template header itself disappears. Names seen as template parameters / templates:
+  const TPARAMS = new Set(), TVALS = new Set(), TFUNCS = new Set();
+  // operator overloading: operator+ is defined as a function named __op_add; expressions that use your
+  // objects call __op("+", a, b), which picks your operator (or does the plain math for numbers)
+  const OPN = { '+': 'add', '-': 'sub', '*': 'mul', '/': 'div', '%': 'mod', '==': 'eq', '!=': 'ne', '<': 'lt', '>': 'gt', '<=': 'le', '>=': 'ge',
+    '+=': 'addset', '-=': 'subset', '*=': 'mulset', '/=': 'divset', '[]': 'idx', '()': 'call', '!': 'not', '<<': 'shl', '>>': 'shr', '=': 'assign', '++': 'inc', '--': 'dec', '&&': 'and', '||': 'or' };
   // ---------------------------------------------------------------- tokenizer
   function tokenize(src, file, diags) {
     const toks = [];
@@ -817,11 +824,37 @@ const Compiler = (() => {
         toks[i + 2].pre = t.pre + toks[i + 1].pre + toks[i + 2].pre; i++; continue;
       }
       if (t.t === 'op' && (t.v === '::' || t.v === '->')) {
-        if (!out.length || ['op'].includes(out[out.length - 1].t) && out[out.length - 1].v !== ')' && out[out.length - 1].v !== ']') {
+        if (!out.length || ['op'].includes(out[out.length - 1].t) && out[out.length - 1].v !== ')' && out[out.length - 1].v !== ']' && out[out.length - 1].v !== '>') {
           // leading ::name
           if (toks[i + 1]) toks[i + 1].pre = t.pre + toks[i + 1].pre; continue;
         }
         out.push(Object.assign({}, t, { v: '.' })); continue;
+      }
+      if (t.t === 'id' && t.v === 'operator' && !(out.length && out[out.length - 1].v === '.')) {
+        let j = i + 1, sym = '';
+        if (toks[j].v === '(' && toks[j + 1].v === ')') { sym = '()'; j += 2; }
+        else if (toks[j].v === '[' && toks[j + 1].v === ']') { sym = '[]'; j += 2; }
+        else { while (toks[j] && toks[j].t === 'op' && toks[j].v !== '(') { sym += toks[j].v; j++; } if (!sym) { while (toks[j] && toks[j].t === 'id') { sym += '_' + toks[j].v; j++; } } }
+        if (toks[j] && toks[j].v === '(') {
+          let pre = t.pre; for (let q = i + 1; q < j; q++) pre += toks[q].pre.replace(/[^\n]/g, '');
+          out.push(Object.assign({}, t, { v: '__op_' + (OPN[sym] || ('conv' + sym.replace(/\W/g, '_'))), pre }));
+          i = j - 1; continue;
+        }
+      }
+      if (t.t === 'id' && t.v === 'template' && toks[i + 1] && toks[i + 1].v === '<') {
+        let d = 0, j = i + 1;
+        for (; j < toks.length; j++) { const v = toks[j].v; if (v === '<') d++; else if (v === '>') { if (--d === 0) break; } else if (v === '>>') { d -= 2; if (d <= 0) break; } else if (toks[j].t === 'eof') break; }
+        // parameters: typename T / class T (types) and int N (values)
+        let seg = [];
+        const flush = () => { const eq = seg.findIndex(x => x.v === '='); const h = eq >= 0 ? seg.slice(0, eq) : seg; const ids = h.filter(x => x.t === 'id'); if (ids.length >= 2) (['typename', 'class'].includes(ids[0].v) ? TPARAMS : TVALS).add(ids[ids.length - 1].v); seg = []; };
+        for (let k = i + 2; k < j; k++) { if (toks[k].v === ',') flush(); else seg.push(toks[k]); } flush();
+        // the template's own name
+        let k = j + 1; while (toks[k] && toks[k].t === 'id' && QUALIFIERS.has(toks[k].v)) k++;
+        if (toks[k] && (toks[k].v === 'struct' || toks[k].v === 'class')) { }
+        else { let q = k, dd = 0; while (toks[q] && toks[q].t !== 'eof' && !(toks[q].v === '(' && dd === 0) && toks[q].v !== ';' && toks[q].v !== '{') { if (toks[q].v === '<') dd++; else if (toks[q].v === '>') dd--; q++; } if (toks[q] && toks[q].v === '(' && toks[q - 1].t === 'id' && toks[q - 2] && toks[q - 2].v !== '::') TFUNCS.add(toks[q - 1].v); }
+        let pre = ''; for (let q = i; q <= j; q++) pre += toks[q].pre.replace(/[^\n]/g, '');
+        if (toks[j + 1]) toks[j + 1].pre = pre + toks[j + 1].pre;
+        i = j; continue;
       }
       if (t.t === 'id' && t.v === '__attribute__' && toks[i + 1] && toks[i + 1].v === '(') {
         let d = 0, j = i + 1; for (; j < toks.length; j++) { if (toks[j].v === '(') d++; else if (toks[j].v === ')' && --d === 0) break; if (toks[j].t === 'eof') break; }
@@ -1168,6 +1201,57 @@ const Compiler = (() => {
     }
     return toks;
   }
+  const PLAIN = (tn) => PRIM_TYPES.has(tn) && !['vector', 'void', 'va_list', 'auto'].includes(tn);
+  // a parameter like `double &x` (not const): calls pass a reference so the function can change it
+  function refParam(p) {
+    const eq = p.findIndex(x => x.v === '='), head = eq >= 0 ? p.slice(0, eq) : p;
+    if (!head.some(x => x.v === '&') || head.some(x => x.v === '*' || x.v === '&&' || x.v === 'const' || x.v === '(')) return false;
+    const ids = head.filter(x => x.t === 'id' && !QUALIFIERS.has(x.v));
+    return ids.length >= 1 && (PLAIN(ids[0].v) || TPARAMS.has(ids[0].v));
+  }
+  function scanRefFuncs(files, ns, renames) {
+    const fns = {};
+    for (const f of files) {
+      const toks = fileRename(rewriteNamespaces(normalize(tokenize(f.content, f.name, [])), ns), renames && renames[f.name]);
+      let depth = 0;
+      for (let i = 1; i < toks.length; i++) {
+        const t = toks[i];
+        if (t.t === 'op' && t.v === '{') depth++; else if (t.t === 'op' && t.v === '}') depth--;
+        if (depth !== 0 || t.t !== 'id' || toks[i + 1].v !== '(') continue;
+        const prev = toks[i - 1];
+        if (!(prev.t === 'id' && !KEYWORDS.has(prev.v)) && prev.v !== '*' && prev.v !== '&' && prev.v !== '>') continue;
+        const pe = matchIdx(toks, i + 1); if (pe < 0) continue;
+        let q = pe + 1; while (toks[q].t === 'id' && FN_QUALS.has(toks[q].v)) q++;
+        if (toks[q].v !== '{' && toks[q].v !== ';') continue;
+        const params = splitParams(toks.slice(i + 2, pe)), refs = params.map(refParam);
+        if (refs.some(Boolean)) (fns[t.v] = fns[t.v] || []).push({ n: params.length, min: paramMin(params), refs });
+      }
+    }
+    return fns;
+  }
+  function scanOps(files, ns, renames, classes) {
+    const R = { defined: new Set(), classes: new Set(), names: new Set(), funcs: new Set(), arrays: new Set() };
+    for (const [n, c] of Object.entries(classes)) for (const m of Object.keys(c.methods)) if (m.startsWith('__op_')) { R.defined.add(m.slice(5)); R.classes.add(n); }
+    const per = files.map(f => fileRename(rewriteNamespaces(normalize(tokenize(f.content, f.name, [])), ns), renames && renames[f.name]));
+    for (const toks of per) for (let i = 0; i < toks.length; i++) {   // free operator functions: their parameter classes
+      if (toks[i].t !== 'id' || !toks[i].v.startsWith('__op_') || toks[i + 1].v !== '(' || (toks[i - 1] && toks[i - 1].v === '.')) continue;
+      R.defined.add(toks[i].v.slice(5));
+      const pe = matchIdx(toks, i + 1); for (let k = i + 2; k < pe; k++) if (toks[k].t === 'id' && classes[toks[k].v]) R.classes.add(toks[k].v);
+    }
+    if (!R.defined.size) return R;
+    for (const toks of per) for (let i = 0; i < toks.length; i++) {
+      const t = toks[i]; if (t.t !== 'id') continue;
+      if (t.v === 'vector' && toks[i + 1].v === '<' && toks[i + 2] && R.classes.has(toks[i + 2].v)) { const c = matchAngle(toks, i + 1); let k = c + 1; while (toks[k] && (toks[k].v === '&' || toks[k].v === '*' || toks[k].v === 'const')) k++; if (toks[k] && toks[k].t === 'id') R.arrays.add(toks[k].v); continue; }
+      if (!R.classes.has(t.v)) continue;
+      let k = i + 1; while (toks[k] && (toks[k].v === '&' || toks[k].v === '*' || toks[k].v === 'const')) k++;
+      const nm = toks[k]; if (!nm || nm.t !== 'id') continue;
+      const nx = toks[k + 1];
+      if (nx.v === '.' && toks[k + 2] && toks[k + 2].t === 'id' && toks[k + 3] && toks[k + 3].v === '(') { R.funcs.add(toks[k + 2].v); continue; }   // Vec2 Vec2::norm()
+      if (nx.v === '(') { const pe = matchIdx(toks, k + 1); let q = pe + 1; while (toks[q] && toks[q].t === 'id' && FN_QUALS.has(toks[q].v)) q++; if (toks[q] && (toks[q].v === '{' || toks[q].v === ';' || toks[q].v === ':')) { R.funcs.add(nm.v); continue; } }
+      if (nx.v === '[') R.arrays.add(nm.v); else R.names.add(nm.v);
+    }
+    return R;
+  }
   function scanClasses(files, ns, renames) {
     const classes = {};
     for (const f of files) {
@@ -1180,7 +1264,8 @@ const Compiler = (() => {
         const h = classHead(toks, i); if (!h) continue;
         const info = classes[h.name] = { name: h.name, kw: h.kw, base: h.bases[0] || null, bases: h.bases, fields: [], methods: {}, ctors: [], enumerators: new Set(), file: f.name, line: t.line };
         for (const m of parseMembers(toks, h.lb, h.rb, h.name)) {
-          if (m.kind === 'field') for (const d of m.decls) info.fields.push({ name: d.name, type: m.tname, elem: m.elem, ptr: !!m.fnptr || d.ptr.some(k => toks[k].v !== 'const'), isStatic: m.isStatic, isInt: INT_TYPES.has(m.tname) });
+          if (m.kind === 'field') for (const d of m.decls) info.fields.push({ name: d.name, type: m.tname, elem: m.elem, ptr: !!m.fnptr || d.ptr.some(k => toks[k].v !== 'const'), isStatic: m.isStatic, isInt: INT_TYPES.has(m.tname),
+            ref: !m.fnptr && d.ptr.some(k => toks[k].v === '&'), star: !m.fnptr && d.ptr.some(k => toks[k].v === '*'), arr: toks[d.restS] && toks[d.restS].v === '[', constPtr: toks.slice(m.s, m.typeEnd).some(x => x.v === 'const') });
           else if (m.kind === 'enum') { const ob = toks.slice(m.s, m.e + 1).findIndex(x => x.v === '{'); if (ob >= 0) { let k = m.s + ob + 1; while (k <= m.e && toks[k].v !== '}') { if (toks[k].t === 'id' && (toks[k - 1].v === '{' || toks[k - 1].v === ',')) info.enumerators.add(toks[k].v); k++; } } }
           else if (m.kind === 'func' && !m.isDtor && !m.isOp && !m.friend && !m.defaulted) {
             const v = { sig: paramSig(m.params), min: paramMin(m.params), max: m.params.length, isStatic: m.isStatic, params: m.params, line: toks[m.nameIdx].line, pure: m.pure, file: f.name, col: toks[m.nameIdx].col };
@@ -1200,6 +1285,24 @@ const Compiler = (() => {
   function transpileFile(file, src, api, ctx) {
     const diags = ctx.diags;
     let toks = fileRename(rewriteNamespaces(normalize(expandMacros(tokenize(src, file, diags), ctx.macros, file)), ctx.ns), ctx.renames[file]);
+    {
+      const kept = [];
+      for (let k = 0; k < toks.length; k++) {
+        const t = toks[k];
+        if (t.t === 'id' && (Object.prototype.hasOwnProperty.call(ctx.classes, t.v) || TFUNCS.has(t.v)) && toks[k + 1] && toks[k + 1].v === '<' && !(kept.length && kept[kept.length - 1].v === '.')) {
+          const c = matchAngle(toks, k + 1);
+          if (c > 0 && toks.slice(k + 2, c).every(x => x.t === 'id' || x.t === 'num' || ['*', '&', ',', '.', '<', '>'].includes(x.v))) {
+            kept.push(t);
+            let pre = ''; for (let q = k + 1; q < c; q++) pre += toks[q].pre.replace(/[^\n]/g, '');
+            if (toks[c].v === '>>') toks[c] = Object.assign({}, toks[c], { v: '>', pre: pre + toks[c].pre });   // vector<Pair<double>>: keep the outer >
+            else if (toks[c + 1]) { toks[c + 1] = Object.assign({}, toks[c + 1], { pre: pre + toks[c].pre.replace(/[^\n]/g, '') + toks[c + 1].pre }); k = c; continue; }
+            k = c - 1; continue;
+          }
+        }
+        kept.push(t);
+      }
+      toks = kept;
+    }
     const classes = api.classes;
     const isClass = (v) => Object.prototype.hasOwnProperty.call(classes, v) || ctx.userTypes.has(v);
     const userClass = (v) => !!v && Object.prototype.hasOwnProperty.call(ctx.classes, v);
@@ -1222,7 +1325,7 @@ const Compiler = (() => {
       v.defined = true; return v;
     }
     const out = [];
-    const emit = (tok, text) => out.push(tok.pre + text);
+    const emit = (tok, text) => out.push(tok.pre + text + (tok.suffix || ''));
     const err = (tok, msg) => diags.push({ file, line: tok.line, col: tok.col, sev: 'error', msg });
     const warn = (tok, msg) => diags.push({ file, line: tok.line, col: tok.col, sev: 'warning', msg });
 
@@ -1253,6 +1356,8 @@ const Compiler = (() => {
         name = v; isInt = INT_TYPES.has(v); j++;
         while (toks[j].t === 'id' && (PRIM_TYPES.has(toks[j].v) && toks[j].v !== 'vector')) { if (INT_TYPES.has(toks[j].v)) isInt = true; if (toks[j].v === 'double' || toks[j].v === 'float') isInt = false; j++; }
         if (v === 'vector' || v === 'string') isInt = false;
+      } else if (TPARAMS.has(v) && !userClass(v)) {
+        name = 'auto'; j++; if (toks[j].v === '.') return null;
       } else if (ctx.aliases[v] && !(ctx.aliases[v].cls && isClass(ctx.aliases[v].cls))) {   // using X = ...; typedef ... X;
         name = ctx.aliases[v].fn ? 'fnptr' : v; isInt = !!ctx.aliases[v].int; j++;
       } else if (ctx.aliases[v] && ctx.aliases[v].cls) {
@@ -1269,11 +1374,11 @@ const Compiler = (() => {
         if (toks[j + 1].t === 'id' && toks[j + 2].v === '>') elem = toks[j + 1].v;
         let d = 0; for (; j < toks.length; j++) { if (toks[j].v === '<') d++; else if (toks[j].v === '>') { d--; if (d === 0) { j++; break; } } else if (toks[j].v === '>>') { d -= 2; if (d <= 0) { j++; break; } } else if (toks[j].t === 'eof' || toks[j].v === ';') return null; }
       }
-      let ptr = false;
+      let ptr = false, isRef = false, star = false;
       while (toks[j].t === 'id' && toks[j].v === 'const') j++;
-      while (toks[j].v === '*' || toks[j].v === '&' || toks[j].v === '&&') { ptr = true; j++; }
+      while (toks[j].v === '*' || toks[j].v === '&' || toks[j].v === '&&') { ptr = true; if (toks[j].v === '&') isRef = true; if (toks[j].v === '*') star = true; j++; }
       while (toks[j].t === 'id' && toks[j].v === 'const') j++;
-      return { end: j, name, isClass: cls, isInt, isConst, ptr, elem, user: cls && userClass(name) };
+      return { end: j, name, isClass: cls, isInt, isConst, ptr, isRef: isRef && !star, star, elem, user: cls && userClass(name) };
     }
 
     // ---------- structs & classes -> tokens the rest of the translator already understands
@@ -1351,7 +1456,6 @@ const Compiler = (() => {
       function lowerMethod(m, cname) {
         const o = [];
         if (m.defaulted || m.isDtor) return [NL(m.s, m.e)];
-        if (m.isOp) { err(toks[m.nameIdx], 'operator overloading isn\'t supported in the simulator yet — write a named method instead (for example add() instead of operator+)'); return [NL(m.s, m.e)]; }
         if (m.isDtor || m.pure || m.defaulted || m.friend || m.body < 0) return [NL(m.s, m.e)];
         const nameTok = toks[m.nameIdx];
         if (m.isCtor) {
@@ -1385,7 +1489,6 @@ const Compiler = (() => {
           else if (m.kind === 'nested') { if (userClass(m.head.name)) { o.push(...lowerClass(m.s, m.head)); } else o.push(NL(m.s, m.e)); }
           else if (m.kind === 'func') o.push(...lowerMethod(m, cname));
           else {
-            if (m.kind === 'template') err(toks[m.s], 'templates are not supported in the simulator');
             if (m.kind === 'union') err(toks[m.s], "'union' isn't supported in the simulator");
             o.push(NL(m.s, m.e));
           }
@@ -1461,6 +1564,141 @@ const Compiler = (() => {
       }
     }
 
+    // ---------- operator overloading: rewrite expressions that use objects with operators
+    if (ctx.ops && ctx.ops.defined.size) toks = rewriteOps(toks);
+    function rewriteOps(T) {
+      const O = ctx.ops, out = [];
+      const PREC = { '=': 1, '+=': 1, '-=': 1, '*=': 1, '/=': 1, '%=': 1, '&=': 1, '|=': 1, '^=': 1, '<<=': 1, '>>=': 1, '?': 2, '||': 3, '&&': 4, '|': 5, '^': 6, '&': 7, '==': 8, '!=': 8, '<': 9, '>': 9, '<=': 9, '>=': 9, '<<': 10, '>>': 10, '+': 11, '-': 11, '*': 12, '/': 12, '%': 12 };
+      const CMP = new Set(['==', '!=', '<', '>', '<=', '>=']);
+      const SY = (v, ref) => ({ t: /^[A-Za-z_$]/.test(v) ? 'id' : v[0] === '"' ? 'str' : 'op', v, line: ref.line, col: ref.col, pre: '', file });
+      const flat = (n, acc = []) => { for (const p of n.parts) { if (p.parts) flat(p, acc); else acc.push(p); } return acc; };
+      const firstTok = (n) => n.parts[0].parts ? firstTok(n.parts[0]) : n.parts[0];
+      const opCall = (name, sym, args, ref) => {   // __op("+", a, b)  keeping the source order of every original token
+        const f = firstTok(args[0]); const pre = f.pre; const parts = [Object.assign(SY(name, ref), { pre }), SY('(', ref), SY(JSON.stringify(sym), ref)];
+        args.forEach((a, k) => { parts.push(Object.assign(SY(',', ref), { pre: k === 0 ? '' : (a.sepPre || '') })); if (k === 0) { const c = Object.assign({}, f, { pre: '' }); a = { parts: [c, ...a.parts.slice(1)], obj: a.obj }; if (args[0].parts[0].parts) a = cloneFirst(args[0]); } parts.push(a); });
+        parts.push(SY(')', ref)); return { parts, obj: false };
+      };
+      const cloneFirst = (n) => { const p0 = n.parts[0]; return { parts: [p0.parts ? cloneFirst(p0) : Object.assign({}, p0, { pre: '' }), ...n.parts.slice(1)], obj: n.obj }; };
+      const has = (sym) => O.defined.has(OPN[sym]);
+      function parse(a, b) {
+        let p = a;
+        const fail = () => { throw 'nope'; };
+        const tk = () => p < b ? T[p] : null;
+        function primary() {
+          const t = tk(); if (!t) fail();
+          if (t.v === '(' && t.t === 'op') {
+            const c = matchIdx(T, p); if (c < 0 || c >= b) fail();
+            const ty = T[p + 1].t === 'id' && (PRIM_TYPES.has(T[p + 1].v) || QUALIFIERS.has(T[p + 1].v)) ? parseType(p + 1) : null;
+            if (ty && ty.end === c && c + 1 < b && T[c + 1].v !== ')' && !(T[c + 1].t === 'op' && PREC[T[c + 1].v])) { const parts = T.slice(p, c + 1); p = c + 1; const u = unary(); return { parts: [...parts, u], obj: false }; }
+            const inner = sub(p + 1, c); const n = { parts: [T[p], inner, T[c]], obj: inner.obj }; p = c + 1; return n;
+          }
+          if (t.v === '{' && t.t === 'op') { const c = matchIdx(T, p); if (c < 0 || c >= b) fail(); const n = { parts: T.slice(p, c + 1), obj: false }; p = c + 1; return n; }
+          if (t.v === '[' && t.t === 'op') { const c = matchIdx(T, p); if (c < 0) fail(); let k = c + 1; if (T[k].v === '(') k = matchIdx(T, k) + 1; while (T[k].t === 'id' && ['mutable', 'constexpr'].includes(T[k].v)) k++; if (T[k].v !== '{') fail(); const e = matchIdx(T, k); if (e < 0 || e >= b) fail(); const n = { parts: T.slice(p, e + 1), obj: false }; p = e + 1; return n; }
+          if (t.t === 'id' && /^(static|const|reinterpret|dynamic)_cast$/.test(t.v) && T[p + 1].v === '<') { const c = matchAngle(T, p + 1); if (c < 0 || T[c + 1].v !== '(') fail(); const e = matchIdx(T, c + 1); const n = { parts: T.slice(p, e + 1), obj: false }; p = e + 1; return n; }
+          if (t.t === 'id' && t.v === 'new') { p++; const x = postfix(primary()); return { parts: [t, x], obj: false }; }
+          if (['id', 'num', 'str', 'char'].includes(t.t)) { p++; return { parts: [t], obj: t.t === 'id' && (O.names.has(t.orig || t.v) || t.v === 'this'), id: t.t === 'id' ? t : null }; }
+          fail();
+        }
+        function postfix(n) {
+          for (;;) {
+            const t = tk(); if (!t) return n;
+            if (t.v === '.' && T[p + 1] && T[p + 1].t === 'id' && p + 1 < b) { const id = T[p + 1]; p += 2; n = { parts: [n, t, id], obj: O.names.has(id.v), member: id }; continue; }
+            if (t.v === '(' && t.t === 'op') {
+              const c = matchIdx(T, p); if (c < 0 || c >= b) fail();
+              const args = []; let st = p + 1, d = 0;
+              for (let q = p + 1; q < c; q++) { const v = T[q].v; if (T[q].t === 'op' && '([{'.includes(v)) d++; else if (T[q].t === 'op' && ')]}'.includes(v)) d--; else if (v === ',' && d === 0) { args.push([st, q]); st = q + 1; } }
+              if (c > p + 1) args.push([st, c]);
+              const parts = [n, t]; args.forEach(([x, y], k) => { if (k) parts.push(T[x - 1]); parts.push(sub(x, y)); }); parts.push(T[c]);
+              const callee = n.member ? n.member.v : n.id ? n.id.v : null;
+              n = { parts, obj: !!callee && (O.funcs.has(callee) || O.classes.has(callee)) }; p = c + 1; continue;
+            }
+            if (t.v === '[' && t.t === 'op') {
+              const c = matchIdx(T, p); if (c < 0 || c >= b) fail();
+              const inner = sub(p + 1, c), base = n.member ? n.member.v : n.id ? n.id.v : null;
+              if (n.obj && has('[]')) { n = opCall('__op', '[]', [n, inner], t); n.obj = false; }
+              else n = { parts: [n, t, inner, T[c]], obj: !!base && O.arrays.has(base) };
+              p = c + 1; continue;
+            }
+            if ((t.v === '++' || t.v === '--') && t.t === 'op') { p++; n = { parts: [n, t], obj: false }; continue; }
+            return n;
+          }
+        }
+        function unary() {
+          const t = tk(); if (!t) fail();
+          if (t.t === 'op' && ['-', '+', '!', '~', '*', '&', '++', '--'].includes(t.v)) {
+            p++; const x = unary();
+            if ((t.v === '-' || t.v === '!') && x.obj && has(t.v === '-' ? '-' : '!')) { const n = opCall('__op1', t.v, [x], t); n.parts[0].pre = t.pre + n.parts[0].pre; return n; }
+            return { parts: [t, x], obj: (t.v === '*' || t.v === '&') ? x.obj : false };
+          }
+          return postfix(primary());
+        }
+        function expr(min) {
+          let l = unary();
+          for (;;) {
+            const t = tk(); if (!t || t.t !== 'op') return l;
+            const pr = PREC[t.v]; if (!pr || pr < min) return l;
+            p++;
+            if (t.v === '?') {
+              let q = p, d = 0; for (; q < b; q++) { const v = T[q].v; if (T[q].t === 'op' && '([{'.includes(v)) d++; else if (T[q].t === 'op' && ')]}'.includes(v)) d--; else if (v === '?' && d === 0) d += 100; else if (v === ':' && d === 0) break; else if (v === ':' && d >= 100) d -= 100; }
+              if (q >= b) fail();
+              const m = sub(p, q); const colon = T[q]; p = q + 1; const r = expr(2);
+              l = { parts: [l, t, m, colon, r], obj: m.obj || r.obj }; continue;
+            }
+            const right = pr === 1 ? expr(1) : expr(pr + 1);
+            const base = t.v.length === 2 && t.v.endsWith('=') && !['==', '!=', '<=', '>='].includes(t.v) ? t.v : null;
+            if (pr === 1 && t.v !== '=' && base && l.obj && (has(base) || has(base.slice(0, 1)))) {   // a += b
+              const sym = has(base) ? base : base.slice(0, 1);
+              const call = opCall('__op', sym, [cloneFirst(l), right], t); right.sepPre = t.pre;
+              l = { parts: [l, Object.assign(SY('=', t), { pre: ' ' }), Object.assign({}, call, { parts: [Object.assign({}, call.parts[0], { pre: ' ' }), ...call.parts.slice(1)] })], obj: true }; continue;
+            }
+            if (pr > 1 && (l.obj || right.obj) && has(t.v)) { right.sepPre = t.pre; l = opCall('__op', t.v, [l, right], t); l.obj = !CMP.has(t.v); continue; }
+            l = { parts: [l, t, right], obj: pr === 1 ? l.obj : false };
+          }
+        }
+        function sub(x, y) { if (x >= y) return { parts: [], obj: false }; const save = p; const n = parse(x, y); p = save; return n; }
+        const n = expr(0); if (p !== b) fail(); return n;
+      }
+      const tryExpr = (a, b) => { if (a >= b) return T.slice(a, b); try { return flat(parse(a, b)); } catch (e) { return T.slice(a, b); } };
+      const mentions = (a, b) => { let o = false, n = false; for (let k = a; k < b; k++) { const t = T[k]; if (t.t === 'op' && (PREC[t.v] || t.v === '!' || t.v === '[')) o = true; if (t.t === 'id' && (O.names.has(t.orig || t.v) || O.funcs.has(t.v) || O.classes.has(t.v) || O.arrays.has(t.v) || t.v === 'this')) n = true; } return o && n; };
+      // a statement (or the part of one after if/while/return): declarations keep their names, expressions get parsed
+      function region(a, b) {
+        if (a >= b) return [];
+        if (!mentions(a, b)) return T.slice(a, b);
+        const t = T[a];
+        if (t.t === 'id' && ['return', 'else', 'do'].includes(t.v)) return [t, ...region(a + 1, b)];
+        if (t.t === 'id' && ['if', 'while', 'switch'].includes(t.v) && T[a + 1].v === '(') { const c = matchIdx(T, a + 1); if (c < 0 || c >= b) return T.slice(a, b); return [t, T[a + 1], ...tryExpr(a + 2, c), T[c], ...region(c + 1, b)]; }
+        if (t.t === 'id' && (t.v === 'for' || t.v === 'case')) return T.slice(a, b);
+        const ty = parseType(a);
+        if (ty && T[ty.end] && T[ty.end].t === 'id' && ty.end < b) {   // declaration: Type a = expr, b(expr), c{...};
+          const res = T.slice(a, ty.end); let k = ty.end;
+          while (k < b) {
+            let e = k, d = 0; for (; e < b; e++) { const v = T[e].v; if (T[e].t === 'op' && '([{'.includes(v)) d++; else if (T[e].t === 'op' && ')]}'.includes(v)) d--; else if (v === ',' && d === 0) break; }
+            const eq = T.slice(k, e).findIndex(x => x.v === '=');
+            if (eq >= 0) res.push(...T.slice(k, k + eq + 1), ...tryExpr(k + eq + 1, e)); else res.push(...T.slice(k, e));
+            if (e < b) res.push(T[e]); k = e + 1;
+          }
+          return res;
+        }
+        return tryExpr(a, b);
+      }
+      let i = 0, st = 0, d = 0;
+      while (i < T.length) {
+        const t = T[i];
+        if (t.t === 'op' && (t.v === '(' || t.v === '[')) d++;
+        else if (t.t === 'op' && (t.v === ')' || t.v === ']')) d--;
+        if (t.t === 'op' && t.v === '{' && d === 0) {
+          const pv = T[i - 1];
+          if (pv && (['=', ',', 'return', '(', '?', ':'].includes(pv.v) || (pv.t === 'id' && O.classes.has(pv.v)))) { const c = matchIdx(T, i); if (c > 0) { i = c + 1; continue; } }
+        }
+        if (t.t === 'eof' || t.t === 'pp' || t.t === 'raw' || (d === 0 && t.t === 'op' && [';', '{', '}'].includes(t.v)) || (d === 0 && t.t === 'op' && t.v === ':' && T[i - 1] && ['public', 'private', 'default'].includes(T[i - 1].v))) {
+          out.push(...region(st, i), t); st = i + 1; i++; continue;
+        }
+        i++;
+      }
+      if (st < T.length) out.push(...region(st, T.length));
+      return out;
+    }
+
     // state
     const braceStack = []; // 'block' | 'func' | 'init' | 'ctor'
     // Visualize-it tracing: a parallel stack of the variable names visible in each block
@@ -1470,17 +1708,80 @@ const Compiler = (() => {
     const bpush = (k, names) => { braceStack.push(k); scopes.push(k === 'func' || k === 'block' ? (names || []) : null); };
     let curClass = null, methodLocals = new Set(), curFnRet = null, assignWrap = null, typeSnap = null;
     // variable types (for copies and member checks) belong to the function they're declared in
-    const snapTypes = () => ({ vt: Object.assign({}, ctx.varTypes), pv: new Set(ctx.ptrVars), ve: Object.assign({}, ctx.vecElem) });
-    const bpop = () => { scopes.pop(); const k = braceStack.pop(); if (k === 'func') { curFn = null; curClass = null; methodLocals = new Set(); curFnRet = null; if (typeSnap) { ctx.varTypes = typeSnap.vt; ctx.ptrVars = typeSnap.pv; ctx.vecElem = typeSnap.ve; typeSnap = null; } } return k; };
-    const chainType = (k) => {   // type of the expression ending at the id toks[k] (a, a.b, this->a.b)
-      let s = k; while (toks[s - 1] && toks[s - 1].v === '.' && toks[s - 2] && toks[s - 2].t === 'id') s -= 2;
-      let f = null, cls = null;
-      if (toks[s].v === 'this' && curClass) { cls = curClass; s += 2; if (s > k) return null; f = memberOf(cls, toks[s].v); f = f && f.f; }
-      else if (curClass && !methodLocals.has(toks[s].v) && memberOf(curClass, toks[s].v)) { f = memberOf(curClass, toks[s].v).f; }
-      else f = { type: ctx.varTypes[toks[s].v], elem: ctx.vecElem[toks[s].v] };
-      for (let q = s + 2; q <= k && f; q += 2) { const m = userClass(f.type) ? memberOf(f.type, toks[q].v) : null; f = m && m.f; }
+    const snapTypes = () => ({ vt: Object.assign({}, ctx.varTypes), pv: new Set(ctx.ptrVars), ve: Object.assign({}, ctx.vecElem), rn: new Set(ctx.refNames), pp: new Set(ctx.primPtrs), vs: new Set(ctx.primVars), pa: new Set(ctx.primArrs) });
+    const bpop = () => { scopes.pop(); const k = braceStack.pop(); if (k === 'func') { curFn = null; curClass = null; methodLocals = new Set(); curFnRet = null; if (typeSnap) { ctx.varTypes = typeSnap.vt; ctx.ptrVars = typeSnap.pv; ctx.vecElem = typeSnap.ve; ctx.refNames = typeSnap.rn; ctx.primPtrs = typeSnap.pp; ctx.primVars = typeSnap.vs; ctx.primArrs = typeSnap.pa; typeSnap = null; } } return k; };
+    const backBracket = (k) => { let d = 0; for (let q = k; q >= 0; q--) { if (toks[q].v === ']') d++; else if (toks[q].v === '[' && --d === 0) return q; } return -1; };
+    const chainType = (k) => {   // type of the expression ending at the id toks[k] (a, a.b, this->a.b, a[i].b)
+      const segs = [k]; let s = k;
+      while (toks[s - 1] && toks[s - 1].v === '.') {
+        let q = s - 2; while (q >= 0 && toks[q].v === ']') q = backBracket(q) - 1;
+        if (q < 0 || toks[q].t !== 'id') break;
+        s = q; segs.unshift(q);
+      }
+      const nm0 = toks[s].orig || toks[s].v;
+      let f = null, at = 0;
+      if (toks[s].v === 'this' && curClass) { if (segs.length < 2) return null; const m = memberOf(curClass, toks[segs[1]].orig || toks[segs[1]].v); f = m && m.f; at = 2; }
+      else if (curClass && !methodLocals.has(toks[s].v) && memberOf(curClass, nm0)) { f = memberOf(curClass, nm0).f; at = 1; }
+      else { f = { type: ctx.varTypes[toks[s].v], elem: ctx.vecElem[toks[s].v] }; at = 1; }
+      for (let q = at; q < segs.length && f; q++) { const m = userClass(f.type) ? memberOf(f.type, toks[segs[q]].v) : null; f = m && m.f; }
       return f;
     };
+    const plainType = (tn) => PLAIN(tn) || ctx.enumTypes.has(tn) || !!(ctx.aliases[tn] && !ctx.aliases[tn].cls && !ctx.aliases[tn].fn);
+    const plainField = (f) => !!f && !f.ptr && !f.arr && plainType(f.type) && !userClass(f.type);
+    const primPtrFields = new Set(); for (const c of Object.values(ctx.classes)) for (const f of c.fields) if (f.star && plainType(f.type) && f.type !== 'char') primPtrFields.add(f.name);
+    // the token range of an operand like  x  a.b  a[i].b  (end index, index of its last [ )
+    const operandEnd = (s) => { let e = s, lastOpen = -1; for (;;) { if (toks[e + 1].v === '.' && toks[e + 2] && toks[e + 2].t === 'id') { e += 2; continue; } if (toks[e + 1].v === '[') { lastOpen = e + 1; e = matchIdx(toks, e + 1); if (e < 0) return null; continue; } break; } return { e, lastOpen }; };
+    // &operand for a plain value: a reference object; for objects, arrays and functions: the thing itself
+    function addressOf(s) {
+      const t0 = toks[s]; t0.addrOf = false;
+      if (t0.t !== 'id' || (KEYWORDS.has(t0.v) && t0.v !== 'this')) return false;
+      const r = operandEnd(s); if (!r || toks[r.e + 1].v === '(') return false;
+      const e = r.e, nm = t0.orig || t0.v;
+      if (e === s) {
+        if (ctx.refNames.has(t0.v)) { t0.noSuffix = true; return false; }   // already a reference: pass it on
+        const mem = curClass && !methodLocals.has(t0.v) ? memberOf(curClass, nm) : null;
+        if (mem && mem.f) { if (mem.f.ref && plainType(mem.f.type)) { t0.noSuffix = true; return false; } if (!plainField(mem.f)) return false; emit(t0, `__pref(${mem.isStatic ? mem.owner : 'this'}, ${JSON.stringify(nm)})`); }
+        else if (!mem && ctx.primVars.has(t0.v)) emit(t0, `__vref(() => ${t0.v}, (__x) => { ${t0.v} = __x; })`);
+        else return false;
+        i = s + 1; lastSig = 'x'; stmtStart = false; return true;
+      }
+      if (toks[e].t === 'id' && toks[e - 1].v === '.') {   // &a.b
+        if (!plainField(chainType(e))) return false;
+        out.push(t0.pre + '__pref('); t0.pre = '';
+        toks[e - 1].replaceWith = ', ' + JSON.stringify(toks[e].v) + ')'; toks[e].skip = true;
+        return false;
+      }
+      if (toks[e].v === ']' && r.lastOpen > 0) {   // &arr[i]
+        const b = r.lastOpen - 1;
+        const base = b === s ? (ctx.primArrs.has(t0.v) || (curClass && !methodLocals.has(t0.v) && (() => { const m = memberOf(curClass, nm); return m && m.f && m.f.arr && plainType(m.f.type); })())) : toks[b].v === ']' ? ctx.primArrs.has(t0.v) : (() => { const f = toks[b].t === 'id' ? chainType(b) : null; return !!f && f.arr && plainType(f.type); })();
+        if (!base) return false;
+        out.push(t0.pre + '__pref('); t0.pre = '';
+        toks[r.lastOpen].replaceWith = ', '; toks[e].replaceWith = ')';
+        return false;
+      }
+      return false;
+    }
+    // *operand for a pointer to a plain value reads/writes through it (.__v); for objects * does nothing
+    function derefMark(s) {
+      if (toks[s].v === '(') { const c = matchIdx(toks, s); if (c === s + 2 && toks[s + 1].t === 'id' && (ctx.primPtrs.has(toks[s + 1].v) || ctx.refNames.has(toks[s + 1].v))) toks[c].suffix = (toks[c].suffix || '') + '.__v'; return; }
+      if (toks[s].t !== 'id') return;
+      const r = operandEnd(s); if (!r || toks[r.e + 1].v === '(') return;
+      const e = r.e;
+      let yes = false;
+      if (e === s) { const nm = toks[s].orig || toks[s].v; const mem = curClass && !methodLocals.has(toks[s].v) ? memberOf(curClass, nm) : null; yes = mem && mem.f ? (mem.f.star && plainType(mem.f.type) && mem.f.type !== 'char') : ctx.primPtrs.has(toks[s].v); }
+      else if (toks[e].t === 'id') { const f = chainType(e); yes = f ? !!(f.star && plainType(f.type) && f.type !== 'char') : primPtrFields.has(toks[e].v); }
+      if (yes) toks[e].suffix = (toks[e].suffix || '') + '.__v';
+    }
+    // calls to functions that take `double &x`: mark those arguments so they're passed as references
+    function markRefArgs(openIdx, versions) {
+      if (!versions || !versions.length) return;
+      const close = matchIdx(toks, openIdx); if (close < 0) return;
+      const args = []; let st = openIdx + 1, d = 0;
+      for (let q = openIdx + 1; q < close; q++) { const v = toks[q].v; if (toks[q].t === 'op' && '([{'.includes(v)) d++; else if (toks[q].t === 'op' && ')]}'.includes(v)) d--; else if (v === ',' && d === 0) { args.push(st); st = q + 1; } }
+      if (close > openIdx + 1) args.push(st);
+      for (const v of versions) { if (args.length < v.min || args.length > v.n) continue; v.refs.forEach((isRef, k) => { if (isRef && args[k] != null) toks[args[k]].addrOf = true; }); }
+    }
+    const methodRefs = (cls, name) => { const m = cls && memberOf(cls, name); if (!m || m.kind !== 'method') return null; const l = ctx.classes[m.owner].methods[name] || []; return l.map(v => ({ n: v.max, min: v.min, refs: v.params.map(refParam) })).filter(v => v.refs.some(Boolean)); };
     const vecElemOf = (name) => (ctx.vecElem[name] && userClass(ctx.vecElem[name]) ? ctx.vecElem[name] : null) || (curClass && !methodLocals.has(name) && (() => { const m = memberOf(curClass, name); return m && m.f && m.f.elem && userClass(m.f.elem) ? m.f.elem : null; })());
     const loopHeaderEnds = new Set();
     const loopLine = new Map(); // header end index -> line of the loop keyword (for tracing)
@@ -1495,6 +1796,14 @@ const Compiler = (() => {
     let lastSig = null; // last significant emitted token value
     const exprStartPrev = new Set(['=', '(', ',', 'return', '[', '?', ':', '+', '-', '*', '/', '%', '==', '!=', '<', '>', '<=', '>=', '&&', '||', '!', '+=', '-=', '*=', '/=', '{', '<<', '&', '|']);
 
+    function applyParamKinds(kinds) {
+      const refs = [];
+      for (const [k, n] of kinds) {
+        for (const set of [ctx.refNames, ctx.primPtrs, ctx.primVars, ctx.primArrs]) set.delete(n);
+        if (k === 'ref') { ctx.refNames.add(n); refs.push(n); } else if (k === 'ptr') ctx.primPtrs.add(n); else if (k === 'val') ctx.primVars.add(n); else if (k === 'arr') ctx.primArrs.add(n);
+      }
+      if (refs.length) out.push(refs.map(n => ` ${n} = __asref(${n});`).join(''));
+    }
     // an array size written inside a class may name one of its constants: char buf[BUF]
     const dimTok = (t) => { if (t.t !== 'id' || !curClass || methodLocals.has(t.v)) return t.v; const m = memberOf(curClass, t.orig || t.v); return m ? (m.isStatic ? m.owner + '.' : 'this.') + (t.orig || t.v) : t.v; };
     function emitDeclarator(i, type) {
@@ -1509,6 +1818,8 @@ const Compiler = (() => {
       if (type.isClass) ctx.varTypes[nameTok.v] = type.name;
       else delete ctx.varTypes[nameTok.v];   // a plain variable hides any object of that name (restored when the function ends)
       if (type.ptr) ctx.ptrVars.add(nameTok.v); else ctx.ptrVars.delete(nameTok.v);
+      for (const set of [ctx.refNames, ctx.primPtrs, ctx.primVars, ctx.primArrs]) set.delete(nameTok.v);
+      const isPlain = !type.isClass && plainType(type.name);
       if (type.name === 'vector' && type.elem) ctx.vecElem[nameTok.v] = type.elem; else delete ctx.vecElem[nameTok.v];
       emit(nameTok, nameTok.v);
       let j = i + 1;
@@ -1522,6 +1833,13 @@ const Compiler = (() => {
         j = m + 1;
       }
       const nxt = toks[j];
+      if (isPlain) {
+        if (dims.length) ctx.primArrs.add(nameTok.v);
+        else if (type.isRef && nxt.v === '=') ctx.refNames.add(nameTok.v);   // int &r = x;
+        else if (type.star && type.name !== 'char') ctx.primPtrs.add(nameTok.v);
+        else if (!type.ptr) ctx.primVars.add(nameTok.v);
+      }
+      if (isPlain && type.isRef && !dims.length && nxt.v === '=') { emit(nxt, '='); toks[j + 1].addrOf = true; return { idx: j + 1, closeWrap: false }; }
       if (forInitParen >= 0 && nxt.v === ':' ) { // range-for
         out.push(nxt.pre + ' of '); return { idx: j + 1, closeWrap: false };
       }
@@ -1543,7 +1861,7 @@ const Compiler = (() => {
       if (nxt.v === '=') {
         emit(nxt, '=');
         if (reg) { out.push(reg); return { idx: j + 1, closeWrap: true }; }
-        if (type.isInt && !dims.length && toks[j + 1].v !== '{') { out.push(' __int('); return { idx: j + 1, closeWrap: true }; }
+        if (type.isInt && !type.ptr && !dims.length && toks[j + 1].v !== '{') { out.push(' __int('); return { idx: j + 1, closeWrap: true }; }
         return { idx: j + 1, closeWrap: false };
       }
       if (nxt.v === '(' && type.isClass) { // motor m(PORT1, ...)
@@ -1564,7 +1882,7 @@ const Compiler = (() => {
       else if (type.name === 'vector') out.push(' = []');
       else if (type.name === 'fnptr') out.push(' = null');
       else if (type.name === 'va_list') out.push(' = __va');
-      else if (type.name === 'auto') { }
+      else if (type.name === 'auto') out.push(' = 0');   // a template value with no initializer
       else out.push(' = 0');
       return { idx: j, closeWrap: false };
     }
@@ -1574,6 +1892,9 @@ const Compiler = (() => {
       const t = toks[i];
       if (t.t === 'eof') { out.push(t.pre); break; }
       if (t.t === 'raw') { out.push(t.pre + t.v); i++; if (t.v && !t.inExpr) { stmtStart = true; lastSig = ';'; } continue; }
+      if (t.skip) { out.push(t.pre.replace(/[^\n]/g, '')); i++; continue; }
+      if (t.replaceWith != null) { out.push(t.pre + t.replaceWith); i++; lastSig = t.v === ']' || t.v === ')' ? ')' : ','; continue; }
+      if (t.addrOf && addressOf(i)) continue;
       if (TR && t.t !== 'pp') {
         const top = braceStack[braceStack.length - 1];
         if (stmtStart && parenDepth === 0 && !decl && !cout && funcDepth() > 0 && (top === 'func' || top === 'block')) {
@@ -1615,8 +1936,7 @@ const Compiler = (() => {
           i = j + 1; continue;
         }
         if (t.v === 'extern' && toks[i + 1].t === 'str' && toks[i + 2].v === '{') { out.push(t.pre + toks[i + 1].pre); i += 2; continue; }
-        if (t.v === 'extern' || t.v === 'typedef' || t.v === 'template' || t.v === 'static_assert') {
-          if (t.v === 'template') err(t, 'templates are not supported in the simulator');
+        if (t.v === 'extern' || t.v === 'typedef' || t.v === 'static_assert') {
           let j = i; while (toks[j].v !== ';' && toks[j].t !== 'eof') j++;
           for (let k = i; k <= j; k++) out.push(toks[k].pre);
           i = j + 1; continue;
@@ -1710,7 +2030,7 @@ const Compiler = (() => {
                 if (pt.v === ',' && d === 0) { params.push(cur); cur = []; } else cur.push(pt);
               }
               if (cur.length) params.push(cur);
-              const jsParams = [], copies = [];
+              const jsParams = [], copies = [], refList = [], paramKinds = [];
               let declParams = mver && mver.params ? mver.params : [];
               if (!qual && isFuncDef && ctx.protoParams[nameTok.v]) {
                 const mine = splitParams(paramToks), sg = paramSig(mine).join();
@@ -1735,6 +2055,14 @@ const Compiler = (() => {
                 if (ptype && userClass(ptype.v) && !pref && isFuncDef) copies.push(pname);
                 const vt = head.findIndex(x => x.v === 'vector'); if (vt >= 0 && head[vt + 1] && head[vt + 1].v === '<' && head[vt + 2]) ctx.vecElem[pname] = head[vt + 2].v;
                 ctx.declared.add(pname);
+                if (isFuncDef) {   // what kind of plain value each parameter is (references, pointers, arrays)
+                  const pids = head.filter(x => x.t === 'id' && !QUALIFIERS.has(x.v)), tn = pids.length ? pids[0].v : '';
+                  if (refParam(p)) paramKinds.push(['ref', pname]);
+                  else if (fp < 0 && head.some(x => x.v === '[')) paramKinds.push(plainType(tn) ? ['arr', pname] : ['none', pname]);
+                  else if (fp < 0 && head.some(x => x.v === '*') && plainType(tn) && tn !== 'char') paramKinds.push(['ptr', pname]);
+                  else if (fp < 0 && !pref && plainType(tn)) paramKinds.push(['val', pname]);
+                  else paramKinds.push(['none', pname]);
+                }
                 const dp = declParams[pk], dEq = dp ? dp.findIndex(x => x.v === '=') : -1;
                 jsParams.push(pname + (eq >= 0 ? '=' + p.slice(eq + 1).map(x => x.v).join(' ') : dEq >= 0 ? '=' + dp.slice(dEq + 1).map(x => x.v).join(' ') : ''));
               }
@@ -1750,8 +2078,9 @@ const Compiler = (() => {
                 for (let k = i + 1; k <= pe; k++) out.push(toks[k].pre.replace(/[^\n]/g, ''));
                 emit(toks[pe + 1], '{');
                 if (copies.length) out.push(copies.map(n => ` ${n} = __copy(${n});`).join(''));
-                curFn = `${qual.cls}::${qual.ctor ? qual.cls : nameTok.v}`; bpush('func', jsParams.map(x => x.split('=')[0].trim()));
-                curClass = qual.cls; methodLocals = new Set(jsParams.map(x => x.split('=')[0].trim()));
+                applyParamKinds(paramKinds);
+                curFn = `${qual.cls}::${qual.ctor ? qual.cls : nameTok.v}`; bpush('func', jsParams.map(x => x.split('=')[0].trim().replace(/^\.\.\./, '')));
+                curClass = qual.cls; methodLocals = new Set(jsParams.map(x => x.split('=')[0].trim().replace(/^\.\.\./, '')));
                 curFnRet = !qual.ctor && ty.user && !ty.ptr ? ty.name : null;
                 i = pe + 2; stmtStart = true; lastSig = '{'; continue;
               }
@@ -1778,8 +2107,9 @@ const Compiler = (() => {
               out.push(t.pre + `async function ${jsName}(${jsParams.join(', ')})`);
               for (let k = i + 1; k <= pe; k++) out.push(toks[k].pre.replace(/[^\n]/g, ''));
               const ob = toks[pe + 1];
-              emit(ob, '{'); curFn = nameTok.v; bpush('func', jsParams.map(x => x.split('=')[0].trim()));
+              emit(ob, '{'); curFn = nameTok.v; bpush('func', jsParams.map(x => x.split('=')[0].trim().replace(/^\.\.\./, '')));
               if (copies.length) out.push(copies.map(n => ` ${n} = __copy(${n});`).join(''));
+              applyParamKinds(paramKinds);
               curFnRet = ty.user && !ty.ptr ? ty.name : null;
               i = pe + 2; stmtStart = true; lastSig = '{'; continue;
             }
@@ -1824,6 +2154,7 @@ const Compiler = (() => {
         // inside a method: a member name means this->name (or Cls::name for statics)
         let head = t.v, mem = null;
         if (curClass && !prevIsDot && !methodLocals.has(t.v) && !KEYWORDS.has(t.v)) { const nm = t.orig || t.v; mem = memberOf(curClass, nm); if (mem) head = (mem.isStatic ? mem.owner + '.' : 'this.') + nm; }
+        if (!prevIsDot && !t.noSuffix && ((!mem && ctx.refNames.has(t.v)) || (mem && mem.f && mem.f.ref && plainType(mem.f.type)))) head += '.__v';   // a reference: read/write what it refers to
         // Base::method(...) inside a derived class calls the base version on this object
         if (curClass && !prevIsDot && !mem && userClass(t.v) && toks[i + 1].v === '.' && toks[i + 2].t === 'id' && toks[i + 3].v === '(' && isAncestor(t.v, curClass)) {
           const bm = memberOf(t.v, toks[i + 2].v);
@@ -1959,6 +2290,11 @@ const Compiler = (() => {
           }
           if (!mem) ctx.used.push({ name: t.v, tok: t });
           const isCall = toks[j + 1].v === '(';
+          if (isCall) {
+            if (chain.length === 1 && !mem) markRefArgs(j + 1, ctx.refFuncs[t.v]);
+            else if (chain.length === 1 && mem && mem.kind === 'method') markRefArgs(j + 1, methodRefs(curClass, t.orig || t.v));
+            else if (chain.length >= 2) { const ot = chain.length === 2 ? (mem ? mem.f && mem.f.type : ctx.varTypes[t.v]) : (chainType(j - 2) || {}).type; if (userClass(ot)) markRefArgs(j + 1, methodRefs(ot, chain[chain.length - 1])); }
+          }
           if (!mem && chain.length === 1 && userClass(t.v) && (isCall || toks[i + 1].v === '{')) {   // Point(1, 2)  Point{1, 2}
             if (isCall) { emit(t, `(await __mk(${t.v})`); closeAs.set(matchIdx(toks, i + 1), '))'); i++; }
             else { emit(t, `(await __mk(${t.v})(`); closeAs.set(matchIdx(toks, i + 1), '))'); bpush('ctor'); out.push(toks[i + 1].pre.replace(/[^\n]/g, '')); i += 2; }
@@ -1967,6 +2303,8 @@ const Compiler = (() => {
           if (isCall && chain.length === 1 && isClass(t.v) && !ctx.enumTypes.has(t.v)) {
             emit(t, 'new ' + t.v); i++; lastSig = 'x'; stmtStart = false; continue;
           }
+          // a[i].method(...) / a[i][j].b.method(...): wait for the method too
+          if (!isCall && toks[j + 1].v === '[') { const r2 = operandEnd(i); if (r2 && r2.e > j && toks[r2.e].t === 'id' && toks[r2.e + 1].v === '(') { emit(t, 'await ' + head); i++; lastSig = 'x'; stmtStart = false; continue; } }
           if (isCall && !(chain.length === 1 && api.sync.has(t.v) && !mem)) {
             // a.b().c(): wait for b() before reading .c
             const pe = matchIdx(toks, j + 1);
@@ -1996,6 +2334,8 @@ const Compiler = (() => {
             const ct = chainType(i - 3), el = (ct && ct.elem && userClass(ct.elem) ? ct.elem : null) || vecElemOf(toks[i - 3].v);
             if (el) { parenDepth++; const pe = matchIdx(toks, i); emit(t, toks[i - 1].v === 'push_back' ? `(await __as(${el}, ` : `(await __mk(${el})(`); closeAs.set(pe, '))'); i++; lastSig = '('; continue; }
           }
+          { const pv = toks[i - 1], c = matchIdx(toks, i);   // (a - b).length(): a grouping paren followed by a method call
+            if (c > 0 && !(pv && (pv.t === 'id' || pv.v === ')' || pv.v === ']')) && toks[c + 1] && toks[c + 1].v === '.' && toks[c + 2] && toks[c + 2].t === 'id' && toks[c + 3] && toks[c + 3].v === '(') { parenDepth++; emit(t, 'await ('); i++; lastSig = '('; continue; } }
           parenDepth++; emit(t, '('); i++; lastSig = '('; continue;
         }
         if (v === ')') {
@@ -2027,8 +2367,10 @@ const Compiler = (() => {
         if (v === ':' && pendingCase) { pendingCase = false; emit(t, ':'); i++; stmtStart = true; lastSig = ':'; continue; }
         const headerClose = lastSig === ')' && toks[i - 1] && toks[i - 1].v === ')' && (() => { let d = 0, k = i - 1; for (; k >= 0; k--) { if (toks[k].v === ')') d++; else if (toks[k].v === '(' && --d === 0) break; } return toks[k - 1] && ['if', 'for', 'while', 'switch'].includes(toks[k - 1].v); })();
         if ((v === '&' || v === '*') && (exprStartPrev.has(lastSig === null ? '(' : lastSig) || stmtStart || [';', '}', 'else', 'do', 'return'].includes(lastSig) || headerClose)) {
-          // unary address-of / dereference -> drop
-          out.push(t.pre); i++; continue;
+          // unary & / *: references for plain values (below), nothing for objects and arrays
+          out.push(t.pre); i++;
+          if (v === '&') addressOf(i); else derefMark(i);
+          continue;
         }
         if (v === '[' && exprStartPrev.has(lastSig === null ? '(' : lastSig)) {
           const c = matchIdx(toks, i);
@@ -2102,7 +2444,8 @@ const Compiler = (() => {
   // ------------------------------------------------------------ compile all
   // files: [{name, content}] ; returns {code, diags, lineMap, info}
   function compile(files, api, opts = {}) {
-    const ctx = { trace: !!opts.trace, overloads: {}, diags: [], declared: new Set(), used: [], varTypes: {}, funcs: {}, protos: new Set(), userTypes: new Set(), enumTypes: new Set(), classes: {}, ptrVars: new Set(), vecElem: {}, aliases: {}, renames: {}, protoParams: {} };
+    if (!opts.only) { TPARAMS.clear(); TVALS.clear(); TFUNCS.clear(); }
+    const ctx = { trace: !!opts.trace, overloads: {}, diags: [], declared: new Set(), used: [], varTypes: {}, funcs: {}, protos: new Set(), userTypes: new Set(), enumTypes: new Set(), classes: {}, ptrVars: new Set(), vecElem: {}, aliases: {}, renames: {}, protoParams: {}, refFuncs: {}, refNames: new Set(), primPtrs: new Set(), primVars: new Set(), primArrs: new Set() };
     let order = files.slice().sort((a, b) => rank(a.name) - rank(b.name));
     // headers that #include other headers come after them (matched by the end of the path)
     const hdrs = order.filter(f => rank(f.name) === 0);
@@ -2136,6 +2479,9 @@ const Compiler = (() => {
       for (const [n, fl] of Object.entries(seen)) fl.slice(1).forEach((fn, k) => { (ctx.renames[fn] = ctx.renames[fn] || {})[n] = `${n}$f${k + 2}`; });
     }
     try { ctx.classes = scanClasses(order.filter(f => /\.(c|cpp|cc|h|hpp)$/i.test(f.name)), ctx.ns, ctx.renames); } catch (e) { ctx.classes = {}; }
+    try { ctx.refFuncs = scanRefFuncs(src, ctx.ns, ctx.renames); } catch (e) { ctx.refFuncs = {}; }
+    try { ctx.ops = scanOps(src, ctx.ns, ctx.renames, ctx.classes); } catch (e) { ctx.ops = null; }
+    if (ctx.ops && ctx.ops.defined.size) { ctx.declared.add('__op'); ctx.declared.add('__op1'); }
     for (const n of Object.keys(ctx.classes)) { ctx.userTypes.add(n); ctx.declared.add(n); }
     // type aliases: using Name = type;  typedef type Name;  typedef void (*Name)(...);
     for (const f of order) {
@@ -2182,6 +2528,12 @@ const Compiler = (() => {
       for (const n of ovNames) code += `\n${n} = __ovl(${JSON.stringify(n.replace(/\$/g, '::'))}, [${ctx.overloads[n].map(o => `{ fn: ${o.js}, min: ${o.min}, max: ${o.max}, sig: ${JSON.stringify(o.sig)} }`).join(', ')}]);`;
     }
 
+    if (ctx.ops && ctx.ops.defined.size) {
+      const names = Object.values(OPN);
+      code += `\nasync function __op(s, a, b) { const N = ${JSON.stringify(OPN)}, n = N[s] || s; if (a != null && typeof a === 'object' && typeof a['__op_' + n] === 'function') return await a['__op_' + n](b); const f = __opf(n); if (f && ((a != null && typeof a === 'object') || (b != null && typeof b === 'object'))) return await f(a, b); switch (s) { case '+': case '+=': return a + b; case '-': case '-=': return a - b; case '*': case '*=': return a * b; case '/': case '/=': return a / b; case '%': return a % b; case '==': return a == b; case '!=': return a != b; case '<': return a < b; case '>': return a > b; case '<=': return a <= b; case '>=': return a >= b; case '<<': return a << b; case '>>': return a >> b; case '[]': return a[b]; } throw new Error('no operator' + s + ' for these values'); }`;
+      code += `\nasync function __op1(s, a) { const n = s === '-' ? 'sub' : 'not'; if (a != null && typeof a === 'object' && typeof a['__op_' + n] === 'function') return await a['__op_' + n](); const f = __opf(n); if (f && a != null && typeof a === 'object') return await f(a); return s === '-' ? -a : !a; }`;
+      code += `\nfunction __opf(n) { switch (n) { ${names.map(n => `case '${n}': return typeof __op_${n} === 'function' ? __op_${n} : null;`).join(' ')} } return null; }`;
+    }
     // undeclared identifiers
     const reported = new Set();
     for (const u of ctx.used) {
@@ -2189,6 +2541,7 @@ const Compiler = (() => {
       if (Object.prototype.hasOwnProperty.call(api.classes, u.name)) continue;
       if (ctx.protos.has(u.name) && !ctx.funcs[u.name]) { reported.add(u.name); ctx.diags.push({ file: u.tok.file, line: u.tok.line, col: u.tok.col, sev: 'error', msg: `undefined reference to '${u.name}()' — it is declared but never defined` }); continue; }
       reported.add(u.name);
+      if (TVALS.has(u.name)) { ctx.diags.push({ file: u.tok.file, line: u.tok.line, col: u.tok.col, sev: 'error', msg: `'${u.name}' is a template value parameter (like template <int ${u.name}>) — the simulator supports type parameters (typename T) but not value ones yet; use a regular parameter or a constant` }); continue; }
       const s = suggest(u.name, [...ctx.declared, ...api.globals]);
       ctx.diags.push({ file: u.tok.file, line: u.tok.line, col: u.tok.col, sev: 'error', msg: `use of undeclared identifier '${u.name}'${HINTS[u.name] ? ` — ${HINTS[u.name]}` : s ? `; did you mean '${s}'?` : ''}` });
     }
@@ -2204,7 +2557,7 @@ const Compiler = (() => {
     }
     // prototypes with no definition that are used are handled above
     for (const d of ctx.diags) d.msg = d.msg.replace(/\$f\d+\b/g, '').replace(/\b([A-Za-z_]\w*)\$(?=[A-Za-z_])/g, '$1::');
-    const shared = { ns: ctx.ns, classes: ctx.classes, macros: ctx.macros, aliases: ctx.aliases, renames: ctx.renames, protoParams: ctx.protoParams, userTypes: ctx.userTypes, enumTypes: ctx.enumTypes, declared: ctx.declared, varTypes: Object.assign({}, ctx.varTypes), funcs: ctx.funcs, protos: ctx.protos, overloads: ctx.overloads };
+    const shared = { ops: ctx.ops, refFuncs: ctx.refFuncs, primVars: new Set(ctx.primVars), primArrs: new Set(ctx.primArrs), primPtrs: new Set(ctx.primPtrs), ns: ctx.ns, classes: ctx.classes, macros: ctx.macros, aliases: ctx.aliases, renames: ctx.renames, protoParams: ctx.protoParams, userTypes: ctx.userTypes, enumTypes: ctx.enumTypes, declared: ctx.declared, varTypes: Object.assign({}, ctx.varTypes), funcs: ctx.funcs, protos: ctx.protos, overloads: ctx.overloads };
     return { code, diags: dedupe(ctx.diags), lineMap, funcs: ctx.funcs, varTypes: ctx.varTypes, declared: ctx.declared, traceGlobals: ctx.traceGlobals || [], shared };
   }
   // While typing: check only the open file, using what the last full check learned about every other
@@ -2217,7 +2570,7 @@ const Compiler = (() => {
     const ns = { members: new Set([...P.ns.members, ...ns1.members]), names: new Set([...P.ns.names, ...ns1.names]), types: new Set([...P.ns.types, ...ns1.types]), enums: new Set([...(P.ns.enums || []), ...(ns1.enums || [])]) };
     const classes = Object.assign({}, P.classes);
     try { Object.assign(classes, scanClasses([f], ns, P.renames)); } catch (e) { }
-    Object.assign(ctx, { ns, classes, macros: P.macros, aliases: P.aliases, renames: P.renames, protoParams: Object.assign({}, P.protoParams), enumTypes: new Set(P.enumTypes), funcs: Object.assign({}, P.funcs), protos: new Set(P.protos) });
+    Object.assign(ctx, { ops: P.ops, refFuncs: P.refFuncs || {}, primVars: new Set(P.primVars || []), primArrs: new Set(P.primArrs || []), primPtrs: new Set(P.primPtrs || []), ns, classes, macros: P.macros, aliases: P.aliases, renames: P.renames, protoParams: Object.assign({}, P.protoParams), enumTypes: new Set(P.enumTypes), funcs: Object.assign({}, P.funcs), protos: new Set(P.protos) });
     ctx.userTypes = new Set([...P.userTypes, ...Object.keys(classes)]);
     ctx.declared = new Set([...P.declared, ...Object.keys(classes)]);
     ctx.varTypes = Object.assign({}, P.varTypes);
@@ -2619,6 +2972,14 @@ function __class(T, Base, init, fields, methods, statics, ctors) {
     for (let k = 0; k < a.length && k < fields.length; k++) this[fields[k][0]] = fields[k][1] && !fields[k][2] ? await __as(fields[k][1], a[k]) : a[k];
   };
 }
+// ---------------------------------------------------------- references & pointers to plain values
+// &x, a double& parameter or a double* that points at a variable is a small object whose .__v reads
+// and writes the original (a variable, a struct field or an array slot). A pointer to an array is the
+// array itself, and arrays answer .__v with their first item, so *p works either way.
+function __vref(get, set) { return Object.defineProperties({ __isRef: true }, { __v: { get, set }, 0: { get, set } }); }
+function __pref(obj, key) { return __vref(() => obj[key], (v) => { obj[key] = v; }); }
+function __asref(x) { if (x && typeof x === 'object' && (x.__isRef || Array.isArray(x))) return x; let box = x; return __vref(() => box, (v) => { box = v; }); }
+if (!Object.getOwnPropertyDescriptor(Array.prototype, '__v')) Object.defineProperty(Array.prototype, '__v', { get() { return this[0]; }, set(v) { this[0] = v; }, configurable: true });
 function __reg(name, obj) {
   if (obj && typeof obj === 'object') {
     try { if (!obj.__name) Object.defineProperty(obj, '__name', { value: name, enumerable: false }); } catch (e) { }
@@ -4155,7 +4516,7 @@ function makeRuntime(io) {
       }
     },
     __LL: (file, line) => { const T = SIM.trace; if (!T) return; const key = file + ':' + line; T.hits[key] = (T.hits[key] || 0) + 1; T.lastHit[key] = performance.now(); },
-    __copy, __mk, __as, __asv, __arrT, __class,
+    __copy, __mk, __as, __asv, __arrT, __class, __vref, __pref, __asref,
     // sizes are approximate (every number counts 8), but sizeof(a) / sizeof(a[0]) gives the length
     __sizeof: function sz(v) {
       if (typeof v === 'string') return /^(char|bool|int8_t|uint8_t)$/.test(v) ? 1 : /^(short|int16_t|uint16_t)$/.test(v) ? 2 : v.length <= 1 ? 1 : 8;
@@ -8770,9 +9131,7 @@ const RobotModels = (() => {
       else if (has(/^(src|include)\/JAR-Template\//i) || /JAR-Template|Drive\s+chassis\s*\(/.test(all)) kind = 'jar';
       {
         const code = all.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''), adv = [];
-        if (/\[[&=]?\]\s*\(/.test(code)) adv.push('lambdas');
-        if (/\btemplate\s*</.test(code)) adv.push('templates');
-        if (/\boperator\s*[-+*\/=<>!\[(]/.test(code)) adv.push('operator overloading');
+        if (/\btemplate\s*<[^>]*\b(int|unsigned|size_t|bool|long)\s+[A-Za-z_]/.test(code)) adv.push('template value parameters like template <int N>');
         if (adv.length) notes.push(`This project uses C++ the simulator can't run yet (${adv.join(', ')}). It will import so you can read it, but those parts won't build here.`);
       }
       if (has(/^(src|include)\/EZ-Template\//i) || /\bez::/.test(all)) notes.push('It uses <b>EZ-Template</b>, which the simulator does not include, so its EZ-Template functions will show as errors.');
@@ -9685,7 +10044,7 @@ const RobotModels = (() => {
       ${R('pros::adi::Pneumatics claw(\'A\', false); claw.toggle();', 'pneumatics on 3-wire A')}
       ${R('pros::delay(20); pros::millis();', 'timing')}`;
     const sim = `<h4>About this simulator</h4>
-      <p>Your C++ is translated to run in the browser, so most classroom code works, but it is not a full C++ compiler. Your own <b>structs and classes</b> work: members, methods (inside the class or as <code>Class::method</code> in a .cpp), constructors with initializer lists, overloads, static members, inheritance and virtual methods. Not supported yet: <b>lambdas</b>, <b>templates</b>, <b>operator overloading</b>, <b>references to plain numbers that change the caller's variable</b> (structs and classes passed by reference do work), and <b>static</b> local variables (use a global instead). Integer division in plain expressions acts like decimals (7/2 = 3.5), except when stored in an <code>int</code>.</p>
+      <p>Your C++ is translated to run in the browser, so most classroom code works, but it is not a full C++ compiler. Your own <b>structs and classes</b> work (members, methods inside the class or as <code>Class::method</code>, constructors with initializer lists, overloads, statics, inheritance, virtual methods), and so do <b>references and pointers</b> (<code>double &amp;x</code>, <code>int *out</code>, <code>&amp;value</code>), <b>lambdas</b>, <b>templates</b> with type parameters, <b>operator overloading</b>, macros and the common C string functions. Not supported yet: template value parameters (<code>template &lt;int N&gt;</code>), pointer arithmetic beyond arrays, and <b>static</b> local variables (use a global instead). Sizes from <code>sizeof</code> are approximate, but <code>sizeof(a) / sizeof(a[0])</code> is exact. Integer division in plain expressions acts like decimals (7/2 = 3.5), except when stored in an <code>int</code>.</p>
       <p><b>Wiring comes from your code.</b> There is no device setup screen: declare your motors and sensors in C++ with the ports you use. When a program starts, the Terminal shows what the simulator found. Drive sides come from a <code>drivetrain</code>/<code>smartdrive</code>/JAR <code>Drive</code>, or from names: anything named Left… / Right… (LeftFront, left_mg, LF, RB, driveL…) is a drive side. A motor named Intake or Roller is the intake, a digital out named Claw/Clamp/Piston is the claw, and rotation sensors named Forward/Vertical or Sideways/Horizontal are tracking wheels. The right side of the robot is mounted mirrored, so exactly one drive side must be reversed. The physical robot (wheels, gearing, size, mechanisms, sensor directions) is set in ⚙ Robots.</p>
       <p><b>Game pieces:</b> the robot starts holding its preload Pin. Spin the intake (PORT7) forward to pick up the top Pin or Cup of a stack touching the front of the robot; the claw on 3-wire A grabs one too. A robot can hold <b>one Pin and one Cup</b> (SG6). Spin the intake in reverse near a Goal to place: Pins nest into the Goal or a Cup, Cups go over a Pin.</p>
       <p><b>Scoring (manual v2.2):</b> every <b>visible half</b> of a placed Pin scores: alliance color = 5, yellow = 10 for the alliance that owns it. A half is hidden when it sits inside the Goal or inside the opaque half of a Cup (a clear-side-up Cup is opaque on its lower half). Yellow halves in a Quadrant belong to whoever set that wall's Toggle; push a Toggle and back off for it to count. Yellow halves on the center Goal belong to the alliance with more robots in the Midfield. A robot in the Midfield at the end = 8. After a 15 s autonomous the Terminal shows Autonomous Win Point progress.</p>
