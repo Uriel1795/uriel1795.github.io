@@ -328,6 +328,33 @@ fieldset.rglb { grid-column: 1 / -1; }
 .tab .dot { width: 7px; height: 7px; border-radius: 50%; }
 .tab .dot.err { background: var(--err); } .tab .dot.warn { background: var(--warn); }
 .tab.add { color: var(--dim); font-size: 16px; }
+.tab .tabDir { color: var(--dim); font-size: 11px; }
+.edBody { flex: 1; min-height: 0; display: flex; }
+.edMain { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.explorer { position: relative; width: 210px; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-right: 1px solid var(--line); font-size: 12.5px; user-select: none; }
+body.noExplorer .explorer { display: none; }
+.exHead { display: flex; align-items: center; gap: 2px; padding: 0 4px 0 10px; min-height: 33px; border-bottom: 1px solid var(--line); }
+.exTitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.exTree { flex: 1; overflow: auto; padding: 4px 0 10px; }
+.exRow { display: flex; align-items: center; gap: 6px; height: 24px; padding-right: 4px; cursor: pointer; color: var(--muted); white-space: nowrap; }
+.exRow:hover { background: var(--bg); color: var(--text); }
+.exFile.on { background: var(--bg); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.exName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.exDir .exName { font-weight: 600; }
+.exRow .caret { width: 10px; color: var(--dim); font-size: 10px; }
+.exRow .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.exRow .dot.err { background: var(--err); } .exRow .dot.warn { background: var(--warn); }
+.exBtn { border: 0; background: none; color: var(--muted); padding: 0 4px; height: 22px; border-radius: 4px; cursor: pointer; font-size: 12px; }
+.exBtn:hover { color: var(--text); background: var(--line); }
+.exRow .exHov { visibility: hidden; }
+.exRow:hover .exHov { visibility: visible; }
+.fi { width: 16px; flex: none; font: 700 9px var(--mono); text-align: center; color: var(--dim); }
+.fi.cpp { color: #6b9eff; } .fi.h { color: #b48cff; font-size: 11px; }
+body.light .fi.cpp { color: #2563eb; } body.light .fi.h { color: #7c3aed; }
+.exToggle { flex: none; padding: 0 12px !important; border-left: 0 !important; border-right: 1px solid var(--line) !important; }
+.exResize { position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; cursor: col-resize; z-index: 5; }
+.exResize:hover { background: var(--accent); opacity: .5; }
+
 .editorWrap { flex: 1; min-height: 0; position: relative; }
 .CodeMirror { height: 100%; font-family: var(--mono); font-size: 13.5px; background: var(--bg) !important; }
 .cm-s-material-darker .CodeMirror-gutters { background: var(--bg) !important; border-right: 1px solid var(--line); }
@@ -554,8 +581,13 @@ table.sens th { color: var(--muted); font: 600 11px var(--sans); text-transform:
 
   <div class="main">
     <div class="col editorCol">
-      <div class="tabs" id="fileTabs"></div>
-      <div class="editorWrap"><div id="editor" style="height:100%"></div></div>
+      <div class="edBody">
+        <aside class="explorer" id="explorer"></aside>
+        <div class="edMain">
+          <div class="tabs" id="fileTabs"></div>
+          <div class="editorWrap"><div id="editor" style="height:100%"></div></div>
+        </div>
+      </div>
       <div class="vizView" id="vizView" hidden>
         <div class="vizTop">
           <div class="vizTitle"><span class="vizKick">Visualize it</span><b id="vizName"></b></div>
@@ -812,7 +844,7 @@ const Compiler = (() => {
   // (or a `void motion::drive() {...}` body), or after `using namespace motion;`.
   const NS_SEP = '$';
   function scanNamespaces(files) {
-    const members = new Set(), names = new Set();
+    const members = new Set(), names = new Set(), types = new Set();
     const per = files.map(f => normalize(tokenize(f.content, f.name, [])));
     for (const toks of per) {
       const stack = []; let depth = 0;
@@ -827,6 +859,7 @@ const Compiler = (() => {
         // skip enums, structs and classes inside the namespace (their names stay global)
         if (t.t === 'id' && (t.v === 'enum' || t.v === 'struct' || t.v === 'class' || t.v === 'union')) {
           let j = i; while (toks[j].v !== '{' && toks[j].v !== ';' && toks[j].t !== 'eof') j++;
+          for (let k = i + 1; k < j; k++) if (toks[k].t === 'id' && !['class', 'struct', 'final'].includes(toks[k].v)) { types.add(toks[k].v); break; }
           if (toks[j].v === '{') { const e = matchIdx(toks, j); i = e < 0 ? j : e; }
           else i = j;
           continue;
@@ -847,7 +880,7 @@ const Compiler = (() => {
         }
       }
     }
-    return { members, names };
+    return { members, names, types };
   }
   function rewriteNamespaces(toks, NS) {
     if (!NS || !NS.names.size) return toks;
@@ -896,6 +929,8 @@ const Compiler = (() => {
             i = j; break;
           } }
           if (i === j) continue;
+          // motion::Point -> Point (struct, class and enum names stay global)
+          if (toks[i + 2] && NS.types.has(toks[i + 2].v)) { let k = i; while (toks[k + 1].v === '.' && toks[k + 2] && NS.names.has(toks[k].v)) k += 2; out.push(Object.assign({}, toks[k], { pre: t.pre })); i = k; continue; }
         }
         const path = curPath(), r = (path.length || usings.length) ? resolve(t.v, path) : null;
         if (r) { out.push(Object.assign({}, t, { v: r })); continue; }
@@ -931,6 +966,159 @@ const Compiler = (() => {
     if (bd > 1 && best.toLowerCase()[0] !== name.toLowerCase()[0]) return null;
     return best;
   }
+
+  // ------------------------------------------------------------ structs & classes
+  // A class becomes a JavaScript class with no body, plus one hoisted function per method version
+  // (Cls$name, Cls$name$o2 for overloads, Cls$__ctor for constructors, Cls$__init for the field
+  // defaults). __class() at the end of the class wires them onto the prototype.
+  const ACCESS = new Set(['$public', '$private', '$protected', 'public', 'private', 'protected']);
+  const FN_QUALS = new Set(['const', 'override', 'final', 'noexcept', 'volatile', '&', '&&']);
+  const DROP_WORDS = new Set(['virtual', 'explicit', 'friend', 'inline']);
+  function splitParams(paramToks) {
+    const params = []; let cur = [], d = 0;
+    for (const pt of paramToks) {
+      if (pt.t === 'op' && '([{'.includes(pt.v)) d++;
+      if (pt.t === 'op' && ')]}'.includes(pt.v)) d--;
+      if (pt.v === ',' && d === 0) { params.push(cur); cur = []; } else cur.push(pt);
+    }
+    if (cur.length) params.push(cur);
+    return params.filter(p => !(p.length === 1 && p[0].v === 'void'));
+  }
+  function paramSig(params) {
+    return params.map(p => {
+      const eq = p.findIndex(x => x.v === '=');
+      const head = (eq >= 0 ? p.slice(0, eq) : p).filter(x => x.t === 'id' || x.v === '*');
+      const ids = head.filter(x => x.t === 'id').map(x => x.v).filter(v => !QUALIFIERS.has(v));
+      const tname = ids.length > 1 ? ids.slice(0, -1).join(' ') : ids[0] || '';
+      if (/\bbool\b/.test(tname)) return 'b';
+      if (/\b(string|std\.string)\b/.test(tname) || (/\bchar\b/.test(tname) && head.some(x => x.v === '*'))) return 's';
+      if (/\b(int|double|float|long|short|char|unsigned|signed|uint\w*|int\w*_t|size_t)\b/.test(tname)) return 'n';
+      return 'o';
+    });
+  }
+  const paramMin = (params) => params.filter(p => !p.some(x => x.v === '=')).length;
+  function matchAngle(toks, i) {
+    let d = 0;
+    for (let j = i; j < toks.length; j++) {
+      if (toks[j].v === '<') d++; else if (toks[j].v === '>') { if (--d === 0) return j; } else if (toks[j].v === '>>') { d -= 2; if (d <= 0) return j; }
+      else if (toks[j].t === 'eof' || toks[j].v === ';' || toks[j].v === '{') return -1;
+    }
+    return -1;
+  }
+  // struct/class head at toks[i] (or `typedef struct ...`): {kw, name, base, lb, rb, end (the ';'), decls}
+  function classHead(toks, i) {
+    let j = i, typedef = false;
+    if (toks[j].v === 'typedef') { typedef = true; j++; }
+    if (!(toks[j].t === 'id' && (toks[j].v === 'struct' || toks[j].v === 'class'))) return null;
+    const kw = toks[j].v; j++;
+    let name = null;
+    if (toks[j].t === 'id' && toks[j].v !== 'final') { name = toks[j].v; j++; }
+    if (toks[j].t === 'id' && toks[j].v === 'final') j++;
+    const bases = [];
+    if (toks[j].v === ':') { j++; while (toks[j].v !== '{' && toks[j].v !== ';' && toks[j].t !== 'eof') { if (toks[j].t === 'id' && !ACCESS.has(toks[j].v) && toks[j].v !== 'virtual' && toks[j + 1].v !== '.') bases.push(toks[j].v); j++; } }
+    if (toks[j].v !== '{') return null;
+    const lb = j, rb = matchIdx(toks, lb); if (rb < 0) return null;
+    let k = rb + 1; while (toks[k].v !== ';' && toks[k].t !== 'eof') k++;
+    let decls = toks.slice(rb + 1, k);
+    if (typedef) { const id = decls.find(x => x.t === 'id'); if (id && !name) name = id.v; else if (id && name !== id.v) name = id.v; decls = []; }
+    if (!name) name = '__anon' + toks[i].line;
+    return { kw, name, bases, lb, rb, end: k, decls, typedef };
+  }
+  // the members of a class body, each covering a token range [s, e]
+  function parseMembers(toks, lb, rb, cname) {
+    const ms = []; let j = lb + 1;
+    while (j < rb) {
+      const t = toks[j], s = j;
+      if (t.t === 'id' && ACCESS.has(t.v) && toks[j + 1].v === ':') { ms.push({ kind: 'skip', s, e: j + 1 }); j += 2; continue; }
+      if ((t.t === 'op' && t.v === ';') || t.t === 'pp') { ms.push({ kind: 'skip', s, e: j }); j++; continue; }
+      if (t.t === 'id' && ['using', 'typedef', 'static_assert'].includes(t.v)) { let k = j; while (k < rb && toks[k].v !== ';') { if (toks[k].t === 'op' && '({['.includes(toks[k].v)) k = matchIdx(toks, k); k++; } ms.push({ kind: 'skip', s, e: Math.min(k, rb - 1) }); j = k + 1; continue; }
+      if (t.t === 'id' && t.v === 'enum') { let k = j; while (k < rb && toks[k].v !== '{' && toks[k].v !== ';') k++; if (toks[k].v === '{') k = matchIdx(toks, k) + 1; while (k < rb && toks[k].v !== ';') k++; ms.push({ kind: 'enum', s, e: k }); j = k + 1; continue; }
+      if (t.t === 'id' && (t.v === 'struct' || t.v === 'class')) { const h = classHead(toks, j); if (h) { ms.push({ kind: 'nested', s, e: h.end, head: h }); j = h.end + 1; continue; } }
+      if (t.t === 'id' && t.v === 'union') { let k = j; while (k < rb && toks[k].v !== '{' && toks[k].v !== ';') k++; if (toks[k].v === '{') k = matchIdx(toks, k) + 1; while (k < rb && toks[k].v !== ';') k++; ms.push({ kind: 'union', s, e: k }); j = k + 1; continue; }
+      let tmpl = false;
+      if (t.t === 'id' && t.v === 'template') { tmpl = true; const c = toks[j + 1].v === '<' ? matchAngle(toks, j + 1) : j; j = c + 1; }
+      let k = j, paren = -1, body = -1, eq = -1;
+      while (k < rb) {
+        const v = toks[k].v, op = toks[k].t === 'op';
+        if (op && v === '(') { if (paren < 0 && eq < 0) paren = k; k = matchIdx(toks, k) + 1; continue; }
+        if (op && v === '[') { k = matchIdx(toks, k) + 1; continue; }
+        if (op && v === '{') {
+          const pv = toks[k - 1];
+          if (paren >= 0 && (eq < 0 || eq < paren) && !(pv.t === 'id' && !FN_QUALS.has(pv.v))) { body = k; k = matchIdx(toks, k); break; }
+          k = matchIdx(toks, k) + 1; continue;
+        }
+        if (op && v === ';') break;
+        if (op && v === '=' && eq < 0) eq = k;
+        k++;
+      }
+      const e = (body >= 0 && toks[k + 1] && toks[k + 1].v === ';' && k + 1 < rb) ? k + 1 : Math.min(k, rb - 1);
+      if (tmpl) { ms.push({ kind: 'template', s, e }); j = e + 1; continue; }
+      if (paren >= 0 && (eq < 0 || eq > paren)) {
+        const nameIdx = paren - 1, nm = toks[nameIdx];
+        const pre = toks.slice(s, nameIdx);
+        const isDtor = toks[nameIdx - 1] && toks[nameIdx - 1].v === '~';
+        const isOp = toks.slice(s, paren).some(x => x.v === 'operator');
+        const isCtor = !isDtor && !isOp && nm.v === cname && pre.every(x => DROP_WORDS.has(x.v) || x.v === 'constexpr');
+        const pe = matchIdx(toks, paren);
+        let q = pe + 1; while (q < e && toks[q].t === 'id' && FN_QUALS.has(toks[q].v) || (q < e && FN_QUALS.has(toks[q].v) && toks[q].t === 'op')) q++;
+        const colon = isCtor && toks[q].v === ':' ? q : -1;
+        const after = toks.slice(pe + 1, body >= 0 ? body : e + 1).map(x => x.v);
+        const ai = after.indexOf('=');
+        ms.push({ kind: 'func', s, e, nameIdx, name: nm.v, paren, pe, body, colon, isCtor, isDtor, isOp, friend: pre.some(x => x.v === 'friend'),
+          isStatic: pre.some(x => x.v === 'static'), pure: ai >= 0 && after[ai + 1] === '0', defaulted: ai >= 0 && (after[ai + 1] === 'default' || after[ai + 1] === 'delete'),
+          params: splitParams(toks.slice(paren + 1, pe)) });
+      } else {
+        let q = s; while (toks[q].t === 'id' && QUALIFIERS.has(toks[q].v)) q++;
+        const isStatic = toks.slice(s, q).some(x => x.v === 'static');
+        let tname = toks[q].v; q++;
+        if (PRIM_TYPES.has(tname)) while (toks[q].t === 'id' && PRIM_TYPES.has(toks[q].v) && toks[q].v !== 'vector') q++;
+        while (toks[q].v === '.' && toks[q + 1] && toks[q + 1].t === 'id' && toks[q + 2] && (toks[q + 2].t === 'id' || ['*', '&', '<'].includes(toks[q + 2].v))) { tname = toks[q + 1].v; q += 2; }
+        let elem = null;
+        if (toks[q].v === '<') { const c = matchAngle(toks, q); if (c > 0) { if (c - q === 2 && toks[q + 1].t === 'id') elem = toks[q + 1].v; q = c + 1; } }
+        while (toks[q].t === 'id' && toks[q].v === 'const') q++;
+        const decls = []; let cur = q, d = 0;
+        const flush = (a, b) => {
+          let n = a; const ptr = []; while (n < b && (toks[n].v === '*' || toks[n].v === '&' || toks[n].v === '&&' || toks[n].v === 'const')) { ptr.push(n); n++; }
+          if (n < b && toks[n].t === 'id') decls.push({ nameIdx: n, name: toks[n].v, ptr, restS: n + 1, restE: b, hasInit: n + 1 < b && (toks[n + 1].v === '=' || toks[n + 1].v === '{') });
+        };
+        for (let n = q; n < e; n++) {
+          const v = toks[n].v;
+          if (toks[n].t === 'op' && '([{'.includes(v)) d++; else if (toks[n].t === 'op' && ')]}'.includes(v)) d--;
+          else if (v === ',' && d === 0) { flush(cur, n); cur = n + 1; }
+        }
+        flush(cur, e);
+        ms.push({ kind: 'field', s, e, isStatic, typeEnd: q, tname, elem, decls });
+      }
+      j = e + 1;
+    }
+    return ms;
+  }
+  // classes in every file: name -> {base, fields, methods, ctors, enumerators}
+  function scanClasses(files, ns) {
+    const classes = {};
+    for (const f of files) {
+      const toks = rewriteNamespaces(normalize(tokenize(f.content, f.name, [])), ns);
+      for (let i = 0; i < toks.length; i++) {
+        const t = toks[i];
+        if (!(t.t === 'id' && (t.v === 'struct' || t.v === 'class' || t.v === 'typedef'))) continue;
+        const prev = toks[i - 1];
+        if (prev && !(prev.t === 'pp' || ['{', '}', ';', ':'].includes(prev.v) || ACCESS.has(prev.v))) continue;
+        const h = classHead(toks, i); if (!h) continue;
+        const info = classes[h.name] = { name: h.name, kw: h.kw, base: h.bases[0] || null, bases: h.bases, fields: [], methods: {}, ctors: [], enumerators: new Set(), file: f.name, line: t.line };
+        for (const m of parseMembers(toks, h.lb, h.rb, h.name)) {
+          if (m.kind === 'field') for (const d of m.decls) info.fields.push({ name: d.name, type: m.tname, elem: m.elem, ptr: d.ptr.some(k => toks[k].v !== 'const'), isStatic: m.isStatic, isInt: INT_TYPES.has(m.tname) });
+          else if (m.kind === 'enum') { const ob = toks.slice(m.s, m.e + 1).findIndex(x => x.v === '{'); if (ob >= 0) { let k = m.s + ob + 1; while (k <= m.e && toks[k].v !== '}') { if (toks[k].t === 'id' && (toks[k - 1].v === '{' || toks[k - 1].v === ',')) info.enumerators.add(toks[k].v); k++; } } }
+          else if (m.kind === 'func' && !m.isDtor && !m.isOp && !m.friend && !m.defaulted) {
+            const v = { sig: paramSig(m.params), min: paramMin(m.params), max: m.params.length, isStatic: m.isStatic, params: m.params, line: toks[m.nameIdx].line, pure: m.pure, file: f.name, col: toks[m.nameIdx].col };
+            if (m.isCtor) info.ctors.push(v); else (info.methods[m.name] = info.methods[m.name] || []).push(v);
+          }
+        }
+        info.ctors.forEach((v, k) => { v.js = `${h.name}$__ctor${k ? '$o' + (k + 1) : ''}`; });
+        for (const [nm, list] of Object.entries(info.methods)) list.forEach((v, k) => { v.js = `${h.name}$${nm}${k ? '$o' + (k + 1) : ''}`; });
+      }
+    }
+    return classes;
+  }
   const HINTS = { Brain: "add 'brain Brain;' to your robot configuration", Controller1: "add 'controller Controller1 = controller(primary);' to your robot configuration", Competition: "add 'competition Competition;' above main()", chassis: "the JAR-Template declares 'Drive chassis(...)' in main.cpp" };
 
   // -------------------------------------------------------------- transpiler
@@ -940,6 +1128,25 @@ const Compiler = (() => {
     let toks = rewriteNamespaces(normalize(tokenize(src, file, diags)), ctx.ns);
     const classes = api.classes;
     const isClass = (v) => Object.prototype.hasOwnProperty.call(classes, v) || ctx.userTypes.has(v);
+    const userClass = (v) => !!v && Object.prototype.hasOwnProperty.call(ctx.classes, v);
+    // a member of a user class (or one of its bases): {kind, isStatic, owner, f}
+    const memberOf = (cls, name, n = 0) => {
+      const c = ctx.classes[cls]; if (!c || n > 20) return null;
+      const f = c.fields.find(x => x.name === name); if (f) return { kind: 'field', isStatic: f.isStatic, owner: cls, f };
+      if (Object.prototype.hasOwnProperty.call(c.methods, name)) return { kind: 'method', isStatic: c.methods[name].some(v => v.isStatic), owner: cls };
+      return c.base && userClass(c.base) ? memberOf(c.base, name, n + 1) : null;
+    };
+    const isAncestor = (a, cls, n = 0) => { const c = ctx.classes[cls]; return !!c && n < 20 && (c.base === a || (!!c.base && isAncestor(a, c.base, n + 1))); };
+    const kwOf = (cls) => (ctx.classes[cls] && ctx.classes[cls].kw) || 'class';
+    // the declared version (prototype) a definition belongs to
+    function findVersion(list, params, nameTok, what) {
+      const sig = paramSig(params).join(), n = params.length;
+      let c = list.filter(v => v.sig.join() === sig && v.max === n);
+      if (!c.length) c = list.filter(v => v.max === n);
+      const v = c.find(x => !x.defined) || c[0];
+      if (!v) { err(nameTok, `no ${what} with ${n} parameter${n === 1 ? '' : 's'} is declared in the class`); return null; }
+      v.defined = true; return v;
+    }
     const out = [];
     const emit = (tok, text) => out.push(tok.pre + text);
     const err = (tok, msg) => diags.push({ file, line: tok.line, col: tok.col, sev: 'error', msg });
@@ -973,18 +1180,202 @@ const Compiler = (() => {
         while (toks[j].t === 'id' && (PRIM_TYPES.has(toks[j].v) && toks[j].v !== 'vector')) { if (INT_TYPES.has(toks[j].v)) isInt = true; if (toks[j].v === 'double' || toks[j].v === 'float') isInt = false; j++; }
         if (v === 'vector' || v === 'string') isInt = false;
       } else if (isClass(v)) {
-        if (ctx.enumTypes.has(v)) { name = v; j++; while (toks[j].t === 'id' && toks[j].v === 'const') j++; return { end: j, name, isClass: false, isInt: true, isConst, isEnum: true }; }
+        const enumAt = (e) => { j = e; while (toks[j].t === 'id' && toks[j].v === 'const') j++; return { end: j, name, isClass: false, isInt: true, isConst, isEnum: true }; };
+        if (ctx.enumTypes.has(v) && !userClass(v)) { name = v; return enumAt(j + 1); }
         name = v; cls = true; j++;
         while (toks[j].v === '.' && toks[j + 1] && toks[j + 1].t === 'id' && isClass(toks[j + 1].v)) { name = toks[j + 1].v; j += 2; }
+        if (ctx.enumTypes.has(name) && !userClass(name)) return enumAt(j);
       } else return null;
+      let elem = null;
       if (toks[j].v === '<') { // template args
+        if (toks[j + 1].t === 'id' && toks[j + 2].v === '>') elem = toks[j + 1].v;
         let d = 0; for (; j < toks.length; j++) { if (toks[j].v === '<') d++; else if (toks[j].v === '>') { d--; if (d === 0) { j++; break; } } else if (toks[j].v === '>>') { d -= 2; if (d <= 0) { j++; break; } } else if (toks[j].t === 'eof' || toks[j].v === ';') return null; }
-        if (name !== 'vector') { /* e.g. std::array */ }
       }
+      let ptr = false;
       while (toks[j].t === 'id' && toks[j].v === 'const') j++;
-      while (toks[j].v === '*' || toks[j].v === '&' || toks[j].v === '&&') j++;
+      while (toks[j].v === '*' || toks[j].v === '&' || toks[j].v === '&&') { ptr = true; j++; }
       while (toks[j].t === 'id' && toks[j].v === 'const') j++;
-      return { end: j, name, isClass: cls, isInt, isConst };
+      return { end: j, name, isClass: cls, isInt, isConst, ptr, elem, user: cls && userClass(name) };
+    }
+
+    // ---------- structs & classes -> tokens the rest of the translator already understands
+    // Class bodies turn into `class Cls {};`, `Ret Cls.method(...) {...}` definitions (handled like
+    // Cls::method below), a field-defaults function Cls.__init and a __class(...) registration.
+    // Constructor init lists move into the constructor body. Line breaks stay where they were.
+    if (Object.keys(ctx.classes).length) {
+      const S = (v, ref) => ({ t: /^[A-Za-z_$]/.test(v) ? 'id' : /^[0-9]/.test(v) ? 'num' : v[0] === '"' ? 'str' : 'op', v, line: ref.line, col: ref.col, pre: ' ', file });
+      const TS = (str, ref) => str.split(' ').filter(Boolean).map(v => S(v, ref));
+      const RAW = (v, ref, pre = ' ') => ({ t: 'raw', v, line: ref.line, col: ref.col, pre, file });
+      const NL = (a, b) => { let p = ''; for (let k = a; k <= b; k++) { p += toks[k].pre.replace(/[^\n]/g, ''); if (toks[k].t === 'pp' && toks[k].nl) p += '\n'.repeat(toks[k].nl); } return { t: 'raw', v: '', pre: p, line: toks[a] ? toks[a].line : 0, col: 0, file }; };
+      const CL = (tk) => Object.assign({}, tk, { pre: ' ' });
+      const range = (a, b) => toks.slice(a, b + 1).map(CL);
+      const quals = (a, b) => { let q = a; while (q <= b && FN_QUALS.has(toks[q].v)) q++; return q; };
+      const ver = (v) => `{ fn: typeof ${v.js} === 'function' ? ${v.js} : null, min: ${v.min}, max: ${v.max}, sig: ${JSON.stringify(v.sig)} }`;
+      function ctorBody(cname, colon, bodyIdx, endIdx, paramToks) {
+        const info = ctx.classes[cname], o = [], ref = toks[bodyIdx];
+        const ptypes = {};
+        for (const p of splitParams(paramToks || [])) { const ids = p.filter(x => x.t === 'id' && !QUALIFIERS.has(x.v)); if (ids.length >= 2) ptypes[ids[ids.length - 1].v] = ids[ids.length - 2].v; }
+        const items = [];
+        if (colon >= 0) {
+          let k = colon + 1;
+          while (k < bodyIdx) {
+            const nm = toks[k]; let a = k + 1;
+            while (toks[a].v === '.' && toks[a + 1].t === 'id') a += 2;   // std::vector style names
+            if (toks[a].v !== '(' && toks[a].v !== '{') { err(nm, `expected '(' after '${nm.v}' in the constructor's initializer list`); break; }
+            const close = matchIdx(toks, a);
+            items.push({ tok: nm, name: toks[a - 1].v, args: toks.slice(a + 1, close) });
+            k = close + 1; if (toks[k] && toks[k].v === ',') k++;
+          }
+          o.push(NL(colon, bodyIdx - 1));
+        }
+        o.push(toks[bodyIdx]);
+        const base = info.base && userClass(info.base) ? info.base : null;
+        const call = (cls, args) => [...TS(`${cls} . prototype . __ctor . call ( this`, ref), ...(args.length ? [S(',', ref), ...args.map(CL)] : []), ...TS(') ;', ref)];
+        const deleg = items.find(it => it.name === cname);
+        if (deleg) o.push(...call(cname, deleg.args));
+        else {
+          const bi = base && items.find(it => it.name === base);
+          if (base) o.push(...call(base, bi ? bi.args : []));
+          const mem = items.filter(it => it.name !== base);
+          o.push(RAW(`await ${cname}$__init.call(this, ${JSON.stringify(mem.map(x => x.name))});`, ref));
+          for (const it of mem) {
+            const f = info.fields.find(x => x.name === it.name && !x.isStatic);
+            if (!f) { err(it.tok, `'${cname}' has no member named '${it.name}' to initialize`); continue; }
+            o.push(...TS(`this . ${it.name} =`, ref));
+            const a0 = it.args.length === 1 && it.args[0].t === 'id' ? it.args[0].v : null;
+            const one = !!a0 && (ptypes[a0] ? ptypes[a0] === f.type : ctx.varTypes[a0] === f.type);
+            if (f.ptr || !it.args.length) o.push(S('(', ref), ...(it.args.length ? it.args.map(CL) : [S(f.isInt ? '0' : 'nullptr', ref)]), S(')', ref));
+            else if (userClass(f.type)) o.push(S(f.type, ref), S('(', ref), ...it.args.map(CL), S(')', ref));
+            else if (Object.prototype.hasOwnProperty.call(api.classes, f.type) && !one) o.push(...TS(`__reg ( "${it.name}" ,`, ref), S(f.type, ref), S('(', ref), ...it.args.map(CL), S(')', ref), S(')', ref));
+            else o.push(S('(', ref), ...it.args.map(CL), S(')', ref));
+            o.push(S(';', ref));
+          }
+        }
+        for (let k = bodyIdx + 1; k <= endIdx; k++) o.push(toks[k]);
+        return o;
+      }
+      function fieldStmts(m, cname, init, statics) {
+        const ref = toks[m.s];
+        const typeToks = toks.slice(m.s, m.typeEnd).filter(x => !['static', 'mutable', 'inline', 'constexpr'].includes(x.v)).map(CL);
+        for (const d of m.decls) {
+          const ptrToks = d.ptr.map(k => CL(toks[k])), rest = range(d.restS, d.restE - 1), isPtr = d.ptr.some(k => toks[k].v !== 'const');
+          if (m.isStatic) { statics.push(S('{', ref), ...typeToks, ...ptrToks, S('__m_' + d.name, ref), ...rest, ...TS(`; ${cname} . ${d.name} = __m_${d.name} ; }`, ref)); continue; }
+          init.push(...TS(`if ( ! __s . includes (`, ref), S(JSON.stringify(d.name), ref), ...TS(') ) {', ref));
+          if (isPtr && !d.hasInit) init.push(...TS(`this . ${d.name} = nullptr ;`, ref));
+          else init.push(...typeToks, ...ptrToks, S('__m_' + d.name, ref), ...rest, ...TS(`; this . ${d.name} = __m_${d.name} ;`, ref));
+          init.push(S('}', ref));
+        }
+      }
+      function lowerMethod(m, cname) {
+        const o = [];
+        if (m.isOp) { err(toks[m.nameIdx], 'operator overloading isn\'t supported in the simulator yet — write a named method instead (for example add() instead of operator+)'); return [NL(m.s, m.e)]; }
+        if (m.isDtor || m.pure || m.defaulted || m.friend || m.body < 0) return [NL(m.s, m.e)];
+        const nameTok = toks[m.nameIdx];
+        if (m.isCtor) {
+          o.push(NL(m.s, m.nameIdx - 1));
+          o.push(Object.assign(S(cname, nameTok), { pre: nameTok.pre }), S('.', nameTok), Object.assign({}, nameTok, { pre: '' }));
+          for (let k = m.nameIdx + 1; k <= m.pe; k++) o.push(toks[k]);
+          const after = m.colon >= 0 ? m.colon : m.body;
+          if (after - 1 > m.pe) o.push(NL(m.pe + 1, after - 1));
+          o.push(...ctorBody(cname, m.colon, m.body, m.e, toks.slice(m.paren + 1, m.pe)));
+          return o;
+        }
+        for (let k = m.s; k < m.nameIdx; k++) o.push(DROP_WORDS.has(toks[k].v) ? NL(k, k) : toks[k]);
+        o.push(S(cname, nameTok), S('.', nameTok), Object.assign({}, nameTok, { pre: nameTok.pre.replace(/[^\n]/g, '') || ' ' }));
+        for (let k = m.nameIdx + 1; k <= m.pe; k++) o.push(toks[k]);
+        if (m.body - 1 > m.pe) o.push(NL(m.pe + 1, m.body - 1));
+        for (let k = m.body; k <= m.e; k++) o.push(toks[k]);
+        return o;
+      }
+      function lowerClass(i, h) {
+        const info = ctx.classes[h.name], cname = h.name, o = [], kwTok = toks[i];
+        const base = info.base && userClass(info.base) ? info.base : null;
+        if (info.base && !base) err(kwTok, `'${cname}' inherits from '${info.base}', which isn't a struct or class in your code — the simulator can only inherit from your own classes`);
+        if (info.bases.length > 1) err(kwTok, `'${cname}' inherits from more than one class — the simulator supports one base class`);
+        o.push(RAW(`class ${cname}${base ? ' extends ' + base : ''} {};`, kwTok, kwTok.pre));
+        o.push(NL(i + 1, h.lb));
+        o[o.length - 1].pre = o[o.length - 1].pre;   // (line breaks of the head after the keyword)
+        const init = [], statics = [];
+        for (const m of parseMembers(toks, h.lb, h.rb, cname)) {
+          if (m.kind === 'field') { o.push(NL(m.s, m.e)); fieldStmts(m, cname, init, statics); }
+          else if (m.kind === 'enum') { for (let k = m.s; k <= m.e; k++) o.push(toks[k]); }
+          else if (m.kind === 'nested') { if (userClass(m.head.name)) { o.push(...lowerClass(m.s, m.head)); } else o.push(NL(m.s, m.e)); }
+          else if (m.kind === 'func') o.push(...lowerMethod(m, cname));
+          else {
+            if (m.kind === 'template') err(toks[m.s], 'templates are not supported in the simulator');
+            if (m.kind === 'union') err(toks[m.s], "'union' isn't supported in the simulator");
+            o.push(NL(m.s, m.e));
+          }
+        }
+        const rb = toks[h.rb];
+        o.push(NL(h.rb, h.rb));
+        o.push(...TS(`void ${cname} . __init ( auto __s ) {`, rb), ...init, S('}', rb), ...statics);
+        const inst = info.fields.filter(f => !f.isStatic).map(f => `[${JSON.stringify(f.name)}, ${userClass(f.type) && !f.ptr ? f.type : 'null'}, ${f.ptr ? 1 : 0}]`);
+        const tbl = (stat) => '{' + Object.entries(info.methods).filter(([, l]) => l.some(v => !!v.isStatic === stat)).map(([nm, l]) => `${JSON.stringify(nm)}: [${l.filter(v => !!v.isStatic === stat).map(ver).join(', ')}]`).join(', ') + '}';
+        o.push(RAW(`__class(${cname}, ${base || 'null'}, ${cname}$__init, [${inst.join(', ')}], ${tbl(false)}, ${tbl(true)}, [${info.ctors.map(ver).join(', ')}]);`, rb));
+        const dec = h.decls.filter(x => x.v !== ';');
+        if (dec.length) o.push(S(cname, rb), ...dec.map(CL), S(';', rb));
+        o.push(NL(h.rb + 1, h.end));
+        return o;
+      }
+      const res = [];
+      const lastReal = () => { for (let k = res.length - 1; k >= 0; k--) if (!(res[k].t === 'raw' && !res[k].v)) return res[k]; return null; };
+      let i = 0;
+      while (i < toks.length) {
+        const t = toks[i], prev = lastReal();
+        const atStmt = !prev || prev.t === 'pp' || prev.t === 'raw' || (prev.t === 'op' && [';', '{', '}'].includes(prev.v));
+        if (atStmt && t.t === 'id' && (t.v === 'struct' || t.v === 'class' || t.v === 'typedef')) {
+          const h = classHead(toks, i);
+          if (h && userClass(h.name)) { res.push(...lowerClass(i, h)); i = h.end + 1; continue; }
+          // `struct Point p;` -> `Point p;`
+          if (t.v !== 'typedef' && toks[i + 1].t === 'id' && userClass(toks[i + 1].v) && !['{', ':', ';'].includes(toks[i + 2].v)) { toks[i + 1].pre = t.pre + toks[i + 1].pre; i++; continue; }
+        }
+        if (atStmt && t.t === 'id' && userClass(t.v) && toks[i + 1].v === '.') {
+          // Cls::Cls(...) : init { ... }
+          if (toks[i + 2].v === t.v && toks[i + 3].v === '(') {
+            const pe = matchIdx(toks, i + 3), q = quals(pe + 1, toks.length - 1);
+            if (toks[q].v === ':' || toks[q].v === '{') {
+              let b = q; if (toks[q].v === ':') { b = q + 1; while (b < toks.length && toks[b].t !== 'eof') { if (toks[b].v === '(' || (toks[b].v === '{' && toks[b - 1].t === 'id')) { b = matchIdx(toks, b) + 1; continue; } if (toks[b].v === '{') break; b++; } }
+              const be = matchIdx(toks, b);
+              for (let k = i; k <= pe; k++) res.push(toks[k]);
+              if (q > pe + 1) res.push(NL(pe + 1, q - 1));
+              res.push(...ctorBody(t.v, toks[q].v === ':' ? q : -1, b, be, toks.slice(i + 4, pe)));
+              i = be + 1; continue;
+            }
+          }
+          // Cls::~Cls() { ... } -> nothing
+          if (toks[i + 2].v === '~') { const pe = matchIdx(toks, i + 4); let q = quals(pe + 1, toks.length - 1); const e = toks[q].v === '{' ? matchIdx(toks, q) : q; res.push(NL(i, e)); i = e + 1; continue; }
+        }
+        if (atStmt && t.t === 'id') {
+          const ty = parseType(i);
+          if (ty && toks[ty.end].t === 'id' && userClass(toks[ty.end].v) && toks[ty.end + 1].v === '.' && toks[ty.end + 2].t === 'id') {
+            const cls = toks[ty.end].v, nm = toks[ty.end + 2], nx = toks[ty.end + 3];
+            if (nm.v === 'operator') { err(nm, 'operator overloading isn\'t supported in the simulator yet — write a named method instead'); let e = ty.end; while (toks[e].v !== '{' && toks[e].v !== ';' && toks[e].t !== 'eof') e++; if (toks[e].v === '{') e = matchIdx(toks, e); res.push(NL(i, e)); i = e + 1; continue; }
+            if (nx.v === '(') {   // Ret Cls::method(...) const { -> drop the qualifiers
+              const pe = matchIdx(toks, ty.end + 3), q = quals(pe + 1, toks.length - 1);
+              for (let k = i; k <= pe; k++) res.push(toks[k]);
+              if (q > pe + 1) res.push(NL(pe + 1, q - 1));
+              i = q; continue;
+            }
+            if (['=', ';', '{', '['].includes(nx.v)) {   // int Cls::count = 0;  -> { int __m_count = 0; Cls.count = __m_count; }
+              let e = ty.end + 3; while (toks[e].v !== ';' && toks[e].t !== 'eof') { if (toks[e].t === 'op' && '([{'.includes(toks[e].v)) e = matchIdx(toks, e); e++; }
+              res.push(Object.assign(S('{', t), { pre: t.pre }), ...toks.slice(i, ty.end).map((x, k) => k ? x : CL(x)), NL(ty.end, ty.end + 2), S('__m_' + nm.v, nm));
+              for (let k = ty.end + 3; k < e; k++) res.push(toks[k]);
+              res.push(...TS(`; ${cls} . ${nm.v} = __m_${nm.v} ; }`, nm), NL(e, e));
+              i = e + 1; continue;
+            }
+          }
+        }
+        // Cls::ENUMERATOR -> ENUMERATOR (enums declared inside a class)
+        if (t.t === 'id' && userClass(t.v) && toks[i + 1].v === '.' && toks[i + 2].t === 'id' && ctx.classes[t.v].enumerators.has(toks[i + 2].v) && !(prev && prev.v === '.')) { toks[i + 2].pre = t.pre; i += 2; continue; }
+        res.push(t); i++;
+      }
+      // fold the line-break placeholders into the next token, so nothing sits between ')' and '{'
+      toks = [];
+      for (let k = 0; k < res.length; k++) {
+        if (res[k].t === 'raw' && !res[k].v && k + 1 < res.length) { res[k + 1] = Object.assign({}, res[k + 1], { pre: res[k].pre + res[k + 1].pre }); continue; }
+        toks.push(res[k]);
+      }
     }
 
     // state
@@ -994,7 +1385,18 @@ const Compiler = (() => {
     let forNames = [], noTraceNext = false, curFn = null;
     const traceGlobals = ctx.traceGlobals || (ctx.traceGlobals = []);
     const bpush = (k, names) => { braceStack.push(k); scopes.push(k === 'func' || k === 'block' ? (names || []) : null); };
-    const bpop = () => { scopes.pop(); const k = braceStack.pop(); if (k === 'func') curFn = null; return k; };
+    let curClass = null, methodLocals = new Set(), curFnRet = null, assignWrap = null;
+    const bpop = () => { scopes.pop(); const k = braceStack.pop(); if (k === 'func') { curFn = null; curClass = null; methodLocals = new Set(); curFnRet = null; } return k; };
+    const chainType = (k) => {   // type of the expression ending at the id toks[k] (a, a.b, this->a.b)
+      let s = k; while (toks[s - 1] && toks[s - 1].v === '.' && toks[s - 2] && toks[s - 2].t === 'id') s -= 2;
+      let f = null, cls = null;
+      if (toks[s].v === 'this' && curClass) { cls = curClass; s += 2; if (s > k) return null; f = memberOf(cls, toks[s].v); f = f && f.f; }
+      else if (curClass && !methodLocals.has(toks[s].v) && memberOf(curClass, toks[s].v)) { f = memberOf(curClass, toks[s].v).f; }
+      else f = { type: ctx.varTypes[toks[s].v], elem: ctx.vecElem[toks[s].v] };
+      for (let q = s + 2; q <= k && f; q += 2) { const m = userClass(f.type) ? memberOf(f.type, toks[q].v) : null; f = m && m.f; }
+      return f;
+    };
+    const vecElemOf = (name) => (ctx.vecElem[name] && userClass(ctx.vecElem[name]) ? ctx.vecElem[name] : null) || (curClass && !methodLocals.has(name) && (() => { const m = memberOf(curClass, name); return m && m.f && m.f.elem && userClass(m.f.elem) ? m.f.elem : null; })());
     const loopHeaderEnds = new Set();
     const loopLine = new Map(); // header end index -> line of the loop keyword (for tracing)
     const closeAs = new Map(); // token index -> replacement text for closing bracket
@@ -1012,12 +1414,15 @@ const Compiler = (() => {
       // toks[i] is the identifier name. returns new index (pointing at token after handled part)
       const nameTok = toks[i];
       ctx.declared.add(nameTok.v);
-      if (TR) {
+      if (curClass) methodLocals.add(nameTok.v);
+      if (TR && !nameTok.v.startsWith('__m_')) {
         if (funcDepth() > 0) { if (forInitParen >= 0 && parenDepth >= forInitParen) forNames.push(nameTok.v); else { const sc = scopes[scopes.length - 1]; if (sc) sc.push(nameTok.v); } }
         else if (!type.isClass && !traceGlobals.includes(nameTok.v)) traceGlobals.push(nameTok.v);
       }
       if (type.isClass) ctx.varTypes[nameTok.v] = type.name;
       else if (ctx.varTypes[nameTok.v] && !funcDepth()) delete ctx.varTypes[nameTok.v];
+      if (type.ptr) ctx.ptrVars.add(nameTok.v); else ctx.ptrVars.delete(nameTok.v);
+      if (type.name === 'vector' && type.elem) ctx.vecElem[nameTok.v] = type.elem; else delete ctx.vecElem[nameTok.v];
       emit(nameTok, nameTok.v);
       let j = i + 1;
       // arrays: name[N][M]
@@ -1033,8 +1438,21 @@ const Compiler = (() => {
       if (forInitParen >= 0 && nxt.v === ':' ) { // range-for
         out.push(nxt.pre + ' of '); return { idx: j + 1, closeWrap: false };
       }
+      // your own structs and classes: constructed with __mk, copied with __as (C++ copies values)
+      if (type.user) {
+        const T = type.name;
+        if (dims.length && !type.ptr) {
+          if (nxt.v === '=') { emit(nxt, '='); out.push(` await __asv(${T},`); return { idx: j + 1, closeWrap: true }; }
+          out.push(` = await __arrT(${T}, ${dims.map(d => d ? '(' + d.map(t => t.v).join(' ') + ')' : '0').join(', ')})`); return { idx: j, closeWrap: false };
+        }
+        if (nxt.v === '=') { emit(nxt, '='); if (type.ptr) return { idx: j + 1, closeWrap: false }; out.push(` await __as(${T},`); return { idx: j + 1, closeWrap: true }; }
+        if (nxt.v === '(') { out.push(type.ptr ? ' = ' : ` = await __mk(${T})`); return { idx: j, closeWrap: false }; }
+        if (nxt.v === '{') { out.push(toks[j].pre + ` = await __mk(${T})(`); closeAs.set(matchIdx(toks, j), ')'); bpush('ctor'); return { idx: j + 1, closeWrap: false, skipBrace: true }; }
+        out.push(type.ptr ? ' = null' : ` = await __mk(${T})()`); return { idx: j, closeWrap: false };
+      }
+      if (type.name === 'vector' && type.elem && userClass(type.elem) && nxt.v === '=') { emit(nxt, '='); out.push(` await __asv(${type.elem},`); return { idx: j + 1, closeWrap: true }; }
       // named devices are registered so the simulator can read the robot's wiring from the code
-      const reg = type.isClass && !dims.length ? ` __reg(${JSON.stringify(nameTok.v)},` : '';
+      const reg = type.isClass && !dims.length ? ` __reg(${JSON.stringify(nameTok.v.replace(/^__m_/, ''))},` : '';
       if (nxt.v === '=') {
         emit(nxt, '=');
         if (reg) { out.push(reg); return { idx: j + 1, closeWrap: true }; }
@@ -1066,6 +1484,7 @@ const Compiler = (() => {
     while (i < toks.length) {
       const t = toks[i];
       if (t.t === 'eof') { out.push(t.pre); break; }
+      if (t.t === 'raw') { out.push(t.pre + t.v); i++; if (t.v) { stmtStart = true; lastSig = ';'; } continue; }
       if (TR && t.t !== 'pp') {
         const top = braceStack[braceStack.length - 1];
         if (stmtStart && parenDepth === 0 && !decl && !cout && funcDepth() > 0 && (top === 'func' || top === 'block')) {
@@ -1141,7 +1560,7 @@ const Compiler = (() => {
         }
         if ((t.v === 'struct' || t.v === 'class') && toks[i + 1].t === 'id' && toks[i + 2].v === ';') { out.push(t.pre + toks[i + 1].pre + toks[i + 2].pre); i += 3; continue; }
         if (t.v === 'struct' || t.v === 'class' || t.v === 'union') {
-          err(t, `'${t.v}' definitions aren't supported in the simulator yet — use functions and global variables`);
+          err(t, t.v === 'union' ? "'union' isn't supported in the simulator" : `this '${t.v}' couldn't be read — check the braces and the ';' after its closing brace`);
           let j = i; while (toks[j].v !== '{' && toks[j].v !== ';' && toks[j].t !== 'eof') j++;
           if (toks[j].v === '{') { const e = matchIdx(toks, j); j = e + 1; if (toks[j].v === ';') j++; }
           for (let k = i; k < j; k++) out.push(toks[k].pre.replace(/[^\n]/g, ''));
@@ -1149,19 +1568,35 @@ const Compiler = (() => {
         }
 
         // declarations / function definitions
-        const ty = parseType(i);
-        if (ty && toks[ty.end].t === 'id' && !KEYWORDS.has(toks[ty.end].v)) {
-          const nameIdx = ty.end;
+        let qual = null, ty = null, nameIdx = -1;
+        if (userClass(t.v) && toks[i + 1].v === '.' && toks[i + 2].v === t.v && toks[i + 3].v === '(' && funcDepth() === 0) { qual = { cls: t.v, ctor: true }; ty = { name: 'void', end: i + 2 }; nameIdx = i + 2; }
+        else {
+          ty = parseType(i);
+          if (ty && toks[ty.end].t === 'id' && !KEYWORDS.has(toks[ty.end].v)) {
+            nameIdx = ty.end;
+            if (toks[nameIdx + 1].v === '.' && userClass(toks[nameIdx].v) && toks[nameIdx + 2].t === 'id' && toks[nameIdx + 3].v === '(' && funcDepth() === 0) { qual = { cls: toks[nameIdx].v }; nameIdx += 2; }
+          }
+        }
+        if (ty && nameIdx >= 0) {
           const nameTok = toks[nameIdx];
-          // Qualified function definition e.g. void Drive::foo() -> unsupported
-          if (toks[nameIdx + 1].v === '.' ) { err(nameTok, 'class member definitions are not supported in the simulator'); }
+          // Qualified function definition of something that isn't one of your classes
+          if (!qual && toks[nameIdx + 1].v === '.' ) { err(nameTok, `'${nameTok.v}' isn't a class or namespace in your code, so '${nameTok.v}::${toks[nameIdx + 2] ? toks[nameIdx + 2].v : ''}' can't be defined here`); }
           if (toks[nameIdx + 1].v === '(') {
             const pe = matchIdx(toks, nameIdx + 1);
             const after = toks[pe + 1];
             const paramToks = toks.slice(nameIdx + 2, pe);
             const firstParamIsType = paramToks.length === 0 || (paramToks[0].t === 'id' && (PRIM_TYPES.has(paramToks[0].v) || QUALIFIERS.has(paramToks[0].v) || (isClass(paramToks[0].v) && paramToks[1] && (paramToks[1].t === 'id' || paramToks[1].v === '&' || paramToks[1].v === '*'))));
             const isFuncDef = after.v === '{' && funcDepth() === 0;
-            const isProto = after.v === ';' && funcDepth() === 0 && (!ty.isClass || firstParamIsType);
+            const isProto = !qual && after.v === ';' && funcDepth() === 0 && (!ty.isClass || firstParamIsType);
+            // the method or constructor version this definition belongs to (default arguments come from its declaration)
+            let mver = null;
+            if (qual && isFuncDef) {
+              const cinfo = ctx.classes[qual.cls];
+              if (qual.ctor) mver = cinfo.ctors.length ? findVersion(cinfo.ctors, splitParams(paramToks), nameTok, `constructor ${qual.cls}()`) : null;
+              else if (nameTok.v === '__init') mver = { js: qual.cls + '$__init', params: [] };
+              else if (!cinfo.methods[nameTok.v]) err(nameTok, `'${kwOf(qual.cls)} ${qual.cls}' has no member function named '${nameTok.v}' — declare it inside the ${kwOf(qual.cls)} first`);
+              else mver = findVersion(cinfo.methods[nameTok.v], splitParams(paramToks), nameTok, `version of ${qual.cls}::${nameTok.v}()`);
+            }
             if (isFuncDef || isProto) {
               // parse params
               const params = [];
@@ -1172,23 +1607,42 @@ const Compiler = (() => {
                 if (pt.v === ',' && d === 0) { params.push(cur); cur = []; } else cur.push(pt);
               }
               if (cur.length) params.push(cur);
-              const jsParams = [];
+              const jsParams = [], copies = [];
+              const declParams = mver && mver.params ? mver.params : [];
+              let pk = -1;
               for (const p of params) {
                 if (p.length === 1 && p[0].v === 'void') continue;
+                pk++;
                 const eq = p.findIndex(x => x.v === '=');
                 const head = eq >= 0 ? p.slice(0, eq) : p;
                 const ids = head.filter(x => x.t === 'id');
                 const pname = (ids.length >= 2 || (ids.length === 1 && !PRIM_TYPES.has(ids[0].v) && !isClass(ids[0].v))) ? ids[ids.length - 1].v : null;
                 if (!pname) { if (isFuncDef) err(p[0] || nameTok, `parameter needs a name in function '${nameTok.v}'`); continue; }
                 const ptype = head.find((x, k) => x.t === 'id' && isClass(x.v) && !(head[k + 1] && head[k + 1].v === '.'));
+                const pref = head.some(x => x.v === '&' || x.v === '*' || x.v === '&&');
                 if (ptype) ctx.varTypes[pname] = ptype.v;
+                if (pref) ctx.ptrVars.add(pname); else ctx.ptrVars.delete(pname);
+                if (ptype && userClass(ptype.v) && !pref && isFuncDef) copies.push(pname);
+                const vt = head.findIndex(x => x.v === 'vector'); if (vt >= 0 && head[vt + 1] && head[vt + 1].v === '<' && head[vt + 2]) ctx.vecElem[pname] = head[vt + 2].v;
                 ctx.declared.add(pname);
-                jsParams.push(pname + (eq >= 0 ? '=' + p.slice(eq + 1).map(x => x.v).join(' ') : ''));
+                const dp = declParams[pk], dEq = dp ? dp.findIndex(x => x.v === '=') : -1;
+                jsParams.push(pname + (eq >= 0 ? '=' + p.slice(eq + 1).map(x => x.v).join(' ') : dEq >= 0 ? '=' + dp.slice(dEq + 1).map(x => x.v).join(' ') : ''));
               }
               if (isProto) {
                 ctx.protos.add(nameTok.v);
                 for (let k = i; k <= pe + 1; k++) out.push(toks[k].pre.replace(/[^\n]/g, ''));
                 i = pe + 2; stmtStart = true; continue;
+              }
+              if (qual) {
+                const js = mver ? mver.js : `${qual.cls}$${qual.ctor ? '__ctor' : nameTok.v}$bad${nameTok.line}`;
+                out.push(t.pre + `async function ${js}(${jsParams.join(', ')})`);
+                for (let k = i + 1; k <= pe; k++) out.push(toks[k].pre.replace(/[^\n]/g, ''));
+                emit(toks[pe + 1], '{');
+                if (copies.length) out.push(copies.map(n => ` ${n} = __copy(${n});`).join(''));
+                curFn = `${qual.cls}::${qual.ctor ? qual.cls : nameTok.v}`; bpush('func', jsParams.map(x => x.split('=')[0].trim()));
+                curClass = qual.cls; methodLocals = new Set(jsParams.map(x => x.split('=')[0].trim()));
+                curFnRet = !qual.ctor && ty.user && !ty.ptr ? ty.name : null;
+                i = pe + 2; stmtStart = true; lastSig = '{'; continue;
               }
               // overloads: same name, different parameters -> each version gets its own name and a
               // dispatcher (added at the end) picks one from the arguments at the call
@@ -1214,6 +1668,8 @@ const Compiler = (() => {
               for (let k = i + 1; k <= pe; k++) out.push(toks[k].pre.replace(/[^\n]/g, ''));
               const ob = toks[pe + 1];
               emit(ob, '{'); curFn = nameTok.v; bpush('func', jsParams.map(x => x.split('=')[0].trim()));
+              if (copies.length) out.push(copies.map(n => ` ${n} = __copy(${n});`).join(''));
+              curFnRet = ty.user && !ty.ptr ? ty.name : null;
               i = pe + 2; stmtStart = true; lastSig = '{'; continue;
             }
           }
@@ -1254,6 +1710,35 @@ const Compiler = (() => {
       // ---------- identifiers & calls
       if (t.t === 'id') {
         const prevIsDot = lastSig === '.';
+        // inside a method: a member name means this->name (or Cls::name for statics)
+        let head = t.v, mem = null;
+        if (curClass && !prevIsDot && !methodLocals.has(t.v) && !KEYWORDS.has(t.v)) { mem = memberOf(curClass, t.v); if (mem) head = (mem.isStatic ? mem.owner + '.' : 'this.') + t.v; }
+        // Base::method(...) inside a derived class calls the base version on this object
+        if (curClass && !prevIsDot && !mem && userClass(t.v) && toks[i + 1].v === '.' && toks[i + 2].t === 'id' && toks[i + 3].v === '(' && isAncestor(t.v, curClass)) {
+          const bm = memberOf(t.v, toks[i + 2].v);
+          if (bm && bm.kind === 'method' && !bm.isStatic) {
+            emit(t, `await ${bm.owner}.prototype.${toks[i + 2].v}.call(this${toks[i + 4].v === ')' ? '' : ', '}`);
+            for (let k = i + 1; k <= i + 3; k++) out.push(toks[k].pre.replace(/[^\n]/g, ''));
+            parenDepth++; i += 4; lastSig = '('; stmtStart = false; continue;
+          }
+        }
+        if (t.v === 'new' && toks[i + 1].t === 'id' && userClass(toks[i + 1].v)) {
+          if (toks[i + 2].v === '(' || toks[i + 2].v === '{') { out.push(t.pre); i++; continue; }
+          emit(t, `(await __mk(${toks[i + 1].v})())`); out.push(toks[i + 1].pre.replace(/[^\n]/g, '')); i += 2; lastSig = 'x'; stmtStart = false; continue;
+        }
+        if (t.v === 'delete' && !prevIsDot) {   // memory is managed for you: delete does nothing
+          let j = i; while (toks[j].v !== ';' && toks[j].t !== 'eof') j++;
+          out.push(t.pre); for (let k = i + 1; k <= j; k++) out.push(toks[k].pre.replace(/[^\n]/g, ''));
+          i = j + 1; stmtStart = true; lastSig = ';'; continue;
+        }
+        if (t.v === 'return' && curFnRet && toks[i + 1].v === '{') {
+          emit(t, `return await __as(${curFnRet},`); closeAs.set(matchIdx(toks, i + 1), '])'); i++; lastSig = '('; stmtStart = false; continue;
+        }
+        // whole-object assignment copies the value: a = b;  a = {1, 2};
+        if (stmtStart && funcDepth() > 0 && !decl && !prevIsDot && toks[i + 1].v === '=' && toks[i + 2].v !== '=') {
+          const T = mem ? (mem.f && !mem.f.ptr && userClass(mem.f.type) ? mem.f.type : null) : (userClass(ctx.varTypes[t.v]) && !ctx.ptrVars.has(t.v) && !methodLocals.has('__none') ? ctx.varTypes[t.v] : null);
+          if (T) { emit(t, head); emit(toks[i + 1], `= await __as(${T},`); assignWrap = { parenDepth, braceLen: braceStack.length }; i += 2; lastSig = '('; stmtStart = false; continue; }
+        }
         if (t.v === 'cout' && toks[i + 1].v === '<<' && !prevIsDot) { emit(t, 'await __cout('); cout = { parenDepth }; i += 2; lastSig = '('; stmtStart = false; continue; }
         if (t.v === 'endl' && !prevIsDot) { emit(t, '"\\n"'); i++; lastSig = 'x'; continue; }
         if (t.v === 'cin') { err(t, 'std::cin (keyboard input) is not available on a V5 brain'); }
@@ -1272,7 +1757,7 @@ const Compiler = (() => {
           if (MATH.test(prev) || MATH.test(next)) warn(t, `'${t.v}' is a unit name, not a number, so this math won't use the value you want. Did you mean one of your own variables?`);
         }
         if (t.v === 'nullptr' || t.v === 'NULL') { emit(t, 'null'); i++; lastSig = 'x'; continue; }
-        if (t.v === 'delete') { err(t, "'delete' is not supported in the simulator"); }
+
         if (t.v === 'goto') { err(t, "'goto' is not supported"); }
         if ((t.v === 'while' || t.v === 'for') && toks[i + 1].v === '(') {
           const pe = matchIdx(toks, i + 1);
@@ -1307,24 +1792,39 @@ const Compiler = (() => {
           let j = i; const chain = [t.v];
           while (toks[j + 1].v === '.' && toks[j + 2].t === 'id') { j += 2; chain.push(toks[j].v); }
           // validate member access on known-type variables
-          const vt = ctx.varTypes[t.v];
-          if (chain.length >= 2 && vt && api.classes[vt] && api.classes[vt].length) {
-            const mem = chain[1];
-            if (!api.classes[vt].includes(mem)) {
-              const s = suggest(mem, api.classes[vt]);
-              err(toks[i + 2], `'class ${vt}' has no member named '${mem}'${s ? `; did you mean '${s}'?` : ''}`);
+          const vt = mem ? (mem.f ? mem.f.type : null) : ctx.varTypes[t.v];
+          if (chain.length >= 2 && vt && userClass(vt)) {
+            if (!memberOf(vt, chain[1]) && chain[1] !== 'prototype') {
+              const c = ctx.classes[vt], names = [...c.fields.map(f => f.name), ...Object.keys(c.methods)];
+              const s = suggest(chain[1], names);
+              err(toks[i + 2], `'${kwOf(vt)} ${vt}' has no member named '${chain[1]}'${s ? `; did you mean '${s}'?` : ''}`);
+            }
+          } else if (chain.length >= 2 && vt && api.classes[vt] && api.classes[vt].length) {
+            const m2 = chain[1];
+            if (!api.classes[vt].includes(m2)) {
+              const s = suggest(m2, api.classes[vt]);
+              err(toks[i + 2], `'class ${vt}' has no member named '${m2}'${s ? `; did you mean '${s}'?` : ''}`);
             }
           }
-          ctx.used.push({ name: t.v, tok: t });
+          if (!mem) ctx.used.push({ name: t.v, tok: t });
           const isCall = toks[j + 1].v === '(';
+          if (!mem && chain.length === 1 && userClass(t.v) && (isCall || toks[i + 1].v === '{')) {   // Point(1, 2)  Point{1, 2}
+            if (isCall) { emit(t, `(await __mk(${t.v})`); closeAs.set(matchIdx(toks, i + 1), '))'); i++; }
+            else { emit(t, `(await __mk(${t.v})(`); closeAs.set(matchIdx(toks, i + 1), '))'); bpush('ctor'); out.push(toks[i + 1].pre.replace(/[^\n]/g, '')); i += 2; }
+            lastSig = '('; stmtStart = false; continue;
+          }
           if (isCall && chain.length === 1 && isClass(t.v) && !ctx.enumTypes.has(t.v)) {
             emit(t, 'new ' + t.v); i++; lastSig = 'x'; stmtStart = false; continue;
           }
-          if (isCall && !(chain.length === 1 && api.sync.has(t.v))) {
-            emit(t, 'await ' + t.v); i++; lastSig = 'x'; stmtStart = false; continue;
+          if (isCall && !(chain.length === 1 && api.sync.has(t.v) && !mem)) {
+            // a.b().c(): wait for b() before reading .c
+            const pe = matchIdx(toks, j + 1);
+            if (chain.length >= 2 && pe > 0 && toks[pe + 1] && toks[pe + 1].v === '.' && toks[pe + 2] && toks[pe + 2].t === 'id' && !closeAs.has(pe)) { emit(t, 'await (await ' + head); closeAs.set(pe, '))'); }
+            else emit(t, 'await ' + head);
+            i++; lastSig = 'x'; stmtStart = false; continue;
           }
         }
-        emit(t, t.v); i++; lastSig = t.v; stmtStart = (t.v === 'else' || t.v === 'do'); continue;
+        emit(t, head); i++; lastSig = t.v; stmtStart = (t.v === 'else' || t.v === 'do'); continue;
       }
 
       // ---------- operators / punctuation
@@ -1341,6 +1841,10 @@ const Compiler = (() => {
             }
           }
           if (toks[i - 1] && toks[i - 1].v === ']' && lastSig === ']') { err(t, 'lambda functions are not supported in the simulator — use a named function instead'); }
+          if (toks[i - 1] && ['push_back', 'emplace_back'].includes(toks[i - 1].v) && toks[i - 2] && toks[i - 2].v === '.' && toks[i - 3] && toks[i - 3].t === 'id' && !closeAs.has(matchIdx(toks, i))) {
+            const ct = chainType(i - 3), el = (ct && ct.elem && userClass(ct.elem) ? ct.elem : null) || vecElemOf(toks[i - 3].v);
+            if (el) { parenDepth++; const pe = matchIdx(toks, i); emit(t, toks[i - 1].v === 'push_back' ? `(await __as(${el}, ` : `(await __mk(${el})(`); closeAs.set(pe, '))'); i++; lastSig = '('; continue; }
+          }
           parenDepth++; emit(t, '('); i++; lastSig = '('; continue;
         }
         if (v === ')') {
@@ -1367,6 +1871,7 @@ const Compiler = (() => {
           if (toks[i] && toks[i].v === ';' && kind !== 'init') { /* `};` fine */ }
           continue;
         }
+        if (v === ';' && assignWrap && parenDepth === assignWrap.parenDepth && braceStack.length === assignWrap.braceLen) { out.push(')'); assignWrap = null; }
         if (v === ';') { emit(t, ';'); i++; stmtStart = true; lastSig = ';'; if (forInitParen >= 0 && parenDepth >= forInitParen) stmtStart = false; continue; }
         if (v === ':' && pendingCase) { pendingCase = false; emit(t, ':'); i++; stmtStart = true; lastSig = ':'; continue; }
         if ((v === '&' || v === '*') && exprStartPrev.has(lastSig === null ? '(' : lastSig) ) {
@@ -1432,7 +1937,7 @@ const Compiler = (() => {
   // ------------------------------------------------------------ compile all
   // files: [{name, content}] ; returns {code, diags, lineMap, info}
   function compile(files, api, opts = {}) {
-    const ctx = { trace: !!opts.trace, overloads: {}, diags: [], declared: new Set(), used: [], varTypes: {}, funcs: {}, protos: new Set(), userTypes: new Set(), enumTypes: new Set() };
+    const ctx = { trace: !!opts.trace, overloads: {}, diags: [], declared: new Set(), used: [], varTypes: {}, funcs: {}, protos: new Set(), userTypes: new Set(), enumTypes: new Set(), classes: {}, ptrVars: new Set(), vecElem: {} };
     let order = files.slice().sort((a, b) => rank(a.name) - rank(b.name));
     // headers that #include other headers come after them (matched by the end of the path)
     const hdrs = order.filter(f => rank(f.name) === 0);
@@ -1449,6 +1954,8 @@ const Compiler = (() => {
     }
     function rank(n) { if (/\.h(pp)?$/.test(n)) return 0; if (/config/i.test(n)) return 1; if (/main\.c/i.test(n)) return 3; return 2; }
     ctx.ns = scanNamespaces(order.filter(f => /\.(c|cpp|cc|h|hpp)$/i.test(f.name)));
+    try { ctx.classes = scanClasses(order.filter(f => /\.(c|cpp|cc|h|hpp)$/i.test(f.name)), ctx.ns); } catch (e) { ctx.classes = {}; }
+    for (const n of Object.keys(ctx.classes)) { ctx.userTypes.add(n); ctx.declared.add(n); }
     // pre-scan for enum / user type names so declarations work across files
     for (const f of order) {
       const re = /\benum\s+(?:class\s+|struct\s+)?([A-Za-z_]\w*)/g; let m;
@@ -1488,6 +1995,16 @@ const Compiler = (() => {
       reported.add(u.name);
       const s = suggest(u.name, [...ctx.declared, ...api.globals]);
       ctx.diags.push({ file: u.tok.file, line: u.tok.line, col: u.tok.col, sev: 'error', msg: `use of undeclared identifier '${u.name}'${HINTS[u.name] ? ` — ${HINTS[u.name]}` : s ? `; did you mean '${s}'?` : ''}` });
+    }
+    // methods declared in a class but never written, that the program calls
+    const allSrc = files.map(f => f.content).join('\n');
+    for (const c of Object.values(ctx.classes)) {
+      const groups = [...Object.entries(c.methods).map(([nm, l]) => [nm, l, false]), [c.name, c.ctors, true]];
+      for (const [nm, list, isCtor] of groups) {
+        if (!list.length || list.some(v => v.defined) || list.every(v => v.pure)) continue;
+        const uses = (allSrc.match(new RegExp('\\b' + nm + '\\s*[({]', 'g')) || []).length;
+        if (uses > list.length + (isCtor ? 0 : 0)) { const v = list[0]; ctx.diags.push({ file: v.file, line: v.line, col: v.col, sev: 'error', msg: `undefined reference to '${c.name}::${nm}()' — it is declared in the ${c.kw} but never defined` }); }
+      }
     }
     // prototypes with no definition that are used are handled above
     for (const d of ctx.diags) d.msg = d.msg.replace(/\b([A-Za-z_]\w*)\$(?=[A-Za-z_])/g, '$1::');
@@ -1817,6 +2334,65 @@ function motorRevOf(o) { // [{port, rev}] in code terms
   if (o instanceof VexMotorGroup) return o.ms.flatMap(motorRevOf);
   if (o instanceof ProsMotor) return o.parts.map(x => ({ port: x.port, rev: x.rev }));
   return [];
+}
+// ---------------------------------------------------------- structs & classes (compiler stage 2)
+// A student's class is a JS class whose methods are wired on by __class(). Objects are built with
+// __mk(T)(args) (field defaults, then the constructor) and copied with __copy, because C++ copies
+// struct and class values on assignment and when passing by value.
+function __copy(v) {
+  if (Array.isArray(v)) return v.map(__copy);
+  if (v && typeof v === 'object' && v.constructor && v.constructor.__user) {
+    const o = Object.create(Object.getPrototypeOf(v)), refs = v.constructor.__refs || new Set();
+    for (const k of Object.keys(v)) o[k] = refs.has(k) ? v[k] : __copy(v[k]);
+    return o;
+  }
+  return v;
+}
+const __mk = (T) => async (...a) => {
+  if (a.length === 1 && a[0] instanceof T && a[0].constructor === T) return __copy(a[0]);   // copy constructor
+  const o = new T(); await o.__ctor(...a); return o;
+};
+async function __as(T, v) {
+  if (v instanceof T) return __copy(v);
+  if (Array.isArray(v)) return __mk(T)(...v);
+  return __mk(T)(v);
+}
+async function __asv(T, list) { const out = []; for (const e of list) out.push(await __as(T, e)); return out; }
+async function __arrT(T, ...dims) {
+  const mk = async (d) => { const a = []; for (let k = 0; k < (dims[d] | 0); k++) a.push(d >= dims.length - 1 ? await __mk(T)() : await mk(d + 1)); return a; };
+  return mk(0);
+}
+// pick the overloaded version that fits the arguments best (methods and constructors)
+function __ovlm(name, list, isCtor) {
+  return function (...a) {
+    let best = null, bs = -1;
+    for (const o of list) {
+      if (a.length < o.min || a.length > o.max) continue;
+      let sc = 1;
+      for (let k = 0; k < a.length; k++) { const t = o.sig[k], v = a[k], tv = typeof v; sc += (t === 'n' && tv === 'number') || (t === 'b' && tv === 'boolean') || (t === 's' && tv === 'string') || (t === 'o' && (tv === 'object' || tv === 'function')) ? 2 : ((t === 'n' && tv === 'boolean') || (t === 'b' && tv === 'number')) ? 1 : 0; }
+      if (sc > bs) { bs = sc; best = o; }
+    }
+    if (!best) throw new Error(isCtor ? `no constructor of ${name} takes ${a.length} argument${a.length === 1 ? '' : 's'}` : `no version of ${name}() takes ${a.length} argument${a.length === 1 ? '' : 's'}`);
+    return best.fn.apply(this, a);
+  };
+}
+function __class(T, Base, init, fields, methods, statics, ctors) {
+  Object.defineProperty(T, '__user', { value: true });
+  T.__fields = fields; T.__refs = new Set(fields.filter(f => f[2]).map(f => f[0]));
+  const pick = (nm, list, isCtor) => {
+    const ok = list.filter(v => v.fn);
+    if (!ok.length) return function () { throw new Error(isCtor ? `the constructor of ${T.name} is declared but never defined` : `${T.name}::${nm}() is declared but never defined`); };
+    if (ok.length === 1 && ok[0].max === list.reduce((m, v) => Math.max(m, v.max), 0) && list.length === 1) return ok[0].fn;
+    return __ovlm(isCtor ? T.name : `${T.name}::${nm}`, ok, isCtor);
+  };
+  for (const [nm, list] of Object.entries(methods)) T.prototype[nm] = pick(nm, list);
+  for (const [nm, list] of Object.entries(statics)) { T[nm] = pick(nm, list); if (!Object.prototype.hasOwnProperty.call(T.prototype, nm)) T.prototype[nm] = T[nm]; }   // obj.staticMethod() works too
+  if (ctors.length) T.prototype.__ctor = pick(T.name, ctors, true);
+  else T.prototype.__ctor = async function (...a) {   // no constructor written: members in order, like {1, 2}
+    if (Base) await Base.prototype.__ctor.call(this);
+    await init.call(this, []);
+    for (let k = 0; k < a.length && k < fields.length; k++) this[fields[k][0]] = fields[k][1] && !fields[k][2] ? await __as(fields[k][1], a[k]) : a[k];
+  };
 }
 function __reg(name, obj) {
   if (obj && typeof obj === 'object') {
@@ -3338,6 +3914,7 @@ function makeRuntime(io) {
       }
     },
     __LL: (file, line) => { const T = SIM.trace; if (!T) return; const key = file + ':' + line; T.hits[key] = (T.hits[key] || 0) + 1; T.lastHit[key] = performance.now(); },
+    __copy, __mk, __as, __asv, __arrT, __class,
     __int: (v) => typeof v === 'number' ? Math.trunc(v) : v,
     __arr: (...dims) => { const mk = (d) => d >= dims.length - 1 ? Array(dims[d] | 0).fill(0) : Array.from({ length: dims[d] | 0 }, () => mk(d + 1)); return mk(0); },
     to_string: (v) => typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(6)) : String(v),
@@ -6480,6 +7057,8 @@ const RobotModels = (() => {
   let built = null;         // {fn, compile, files}
   let dirtySinceBuild = true;
   const savePrefs = () => save(LS.prefs, prefs);
+  const exClosed = new Set(prefs.exClosed || []);   // folders folded in the file explorer
+  if (prefs.explorer === undefined) prefs.explorer = window.innerWidth > 900;
   if (prefs.emptyField && !prefs.field) prefs.field = 'empty';     // older saved setting
   delete prefs.emptyField;
   if (!FIELDS.some(f => f.id === prefs.field)) prefs.field = 'override';
@@ -6557,28 +7136,108 @@ const RobotModels = (() => {
     const sel = $('#projSel'); sel.innerHTML = '';
     Object.values(projects).sort((a, b) => b.updated - a.updated).forEach(p => { const o = document.createElement('option'); o.value = p.id; o.textContent = p.name; if (p.id === currentId) o.selected = true; sel.appendChild(o); });
   }
+  // Files: an explorer on the left lists every file (folders you can fold), and the tabs above the
+  // editor show only the files you have open, like VS Code. Closing a tab doesn't delete the file.
+  function openList() { const p = currentProject(); if (!Array.isArray(p.open)) p.open = []; p.open = p.open.filter(n => docs[n]); return p.open; }
   function switchFile(name) {
     if (!docs[name]) return;
+    const ol = openList(); if (!ol.includes(name)) { ol.push(name); persistSoon(); }
     activeFile = name; editor.swapDoc(docs[name]); renderTabs(); editor.performLint && editor.performLint(); editor.focus();
+  }
+  function closeTab(name) {
+    const ol = openList(), k = ol.indexOf(name); if (k < 0 || ol.length <= 1) return;
+    ol.splice(k, 1); persistSoon();
+    if (activeFile === name) switchFile(ol[Math.min(k, ol.length - 1)]); else renderTabs();
+  }
+  async function deleteFile(f) {
+    const p = currentProject();
+    if (!await ask({ title: 'Delete file', message: `Delete <b>${esc(f.name)}</b>? This can't be undone.`, ok: 'Delete', danger: true })) return;
+    p.files = p.files.filter(x => x !== f); delete docs[f.name]; openList(); persist();
+    if (activeFile === f.name) switchFile((openList()[0]) || p.files[0].name); else renderTabs();
+    runLint();
+  }
+  async function renameFile(f) {
+    const nn = await ask({ title: 'Rename file', input: f.name, ok: 'Rename' });
+    if (!nn || nn === f.name || docs[nn]) return;
+    const ol = openList(), k = ol.indexOf(f.name); if (k >= 0) ol[k] = nn;
+    docs[nn] = docs[f.name]; delete docs[f.name];
+    if (activeFile === f.name) activeFile = nn;
+    f.name = nn; persist(); renderTabs(); runLint();
+  }
+  async function newFile(folder) {
+    const p = currentProject();
+    const ex = folder ? `${folder}/${/include/.test(folder) ? 'autons.h' : 'autons.cpp'}` : 'src/autons.cpp';
+    let nn = await ask({ title: 'New file', message: 'File name, e.g. <code>src/autons.cpp</code> or <code>include/autons.h</code>', input: ex, ok: 'Create' }); if (!nn) return;
+    nn = nn.trim(); if (!/\.(cpp|c|cc|h|hpp)$/.test(nn)) nn += '.cpp'; if (!nn.includes('/')) nn = (/\.h(pp)?$/.test(nn) ? 'include/' : 'src/') + nn;
+    if (docs[nn]) return switchFile(nn);
+    const content = /\.h(pp)?$/.test(nn) ? '#pragma once\n\n' : (p.style === 'pros' ? '#include "main.h"\n\n' : '#include "vex.h"\n\nusing namespace vex;\n\n');
+    p.files.push({ name: nn, content }); docs[nn] = CodeMirror.Doc(content, 'text/x-c++src'); persist(); switchFile(nn);
+  }
+  function setExplorer(on) { prefs.explorer = on; savePrefs(); document.body.classList.toggle('noExplorer', !on); setTimeout(() => editor.refresh(), 0); renderTabs(); }
+  function fileIcon(n) { return /\.h(pp)?$/.test(n) ? '<span class="fi h">h</span>' : /\.(cpp|cc|c)$/.test(n) ? '<span class="fi cpp">C+</span>' : '<span class="fi">•</span>'; }
+  function renderExplorer(bad) {
+    const p = currentProject(), el = $('#explorer'); if (!el) return;
+    document.body.classList.toggle('noExplorer', !prefs.explorer);
+    const root = { dirs: {}, files: [] };
+    for (const f of p.files) { const parts = f.name.split('/'); let n = root; for (const d of parts.slice(0, -1)) n = n.dirs[d] = n.dirs[d] || { dirs: {}, files: [] }; n.files.push(f); }
+    const badIn = (path) => { let r = null; for (const f of p.files) if (f.name.startsWith(path + '/') && bad[f.name]) { if (bad[f.name] === 'error') return 'error'; r = 'warning'; } return r; };
+    const dot = (b) => b ? `<span class="dot ${b === 'error' ? 'err' : 'warn'}"></span>` : '';
+    let h = `<div class="exHead"><span class="exTitle" title="${esc(p.name)}">${esc(p.name)}</span><button class="exBtn" data-new="" title="New file">＋</button><button class="exBtn" data-hide="1" title="Hide the file list">«</button></div><div class="exTree">`;
+    const walk = (node, path, depth) => {
+      for (const d of Object.keys(node.dirs).sort((a, b) => a.localeCompare(b))) {
+        const fp = path ? path + '/' + d : d, closed = exClosed.has(fp);
+        h += `<div class="exRow exDir" data-dir="${esc(fp)}" style="padding-left:${6 + depth * 12}px"><span class="caret">${closed ? '▸' : '▾'}</span><span class="exName">${esc(d)}</span>${closed ? dot(badIn(fp)) : ''}<button class="exBtn exHov" data-new="${esc(fp)}" title="New file in ${esc(fp)}">＋</button></div>`;
+        if (!closed) walk(node.dirs[d], fp, depth + 1);
+      }
+      for (const f of node.files.slice().sort((a, b) => a.name.localeCompare(b.name))) {
+        const main = /src\/main\.cpp$/.test(f.name) || p.files.length === 1;
+        h += `<div class="exRow exFile${f.name === activeFile ? ' on' : ''}" data-file="${esc(f.name)}" title="${esc(f.name)}" style="padding-left:${18 + depth * 12}px">${fileIcon(f.name)}<span class="exName">${esc(f.name.split('/').pop())}</span>${dot(bad[f.name])}`
+          + `<button class="exBtn exHov" data-ren="${esc(f.name)}" title="Rename">✎</button>${main ? '' : `<button class="exBtn exHov" data-del="${esc(f.name)}" title="Delete file">✕</button>`}</div>`;
+      }
+    };
+    walk(root, '', 0);
+    el.innerHTML = h + '</div><div class="exResize" title="Drag to resize"></div>';
+    el.style.width = (prefs.exWidth || 210) + 'px';
+    el.querySelector('.exResize').onpointerdown = (e) => {
+      e.preventDefault(); const x0 = e.clientX, w0 = el.offsetWidth;
+      const mv = (ev) => { prefs.exWidth = Math.max(130, Math.min(420, w0 + ev.clientX - x0)); el.style.width = prefs.exWidth + 'px'; };
+      const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); savePrefs(); editor.refresh(); };
+      addEventListener('pointermove', mv); addEventListener('pointerup', up);
+    };
+    el.onclick = (e) => {
+      const b = e.target.closest('button'), row = e.target.closest('.exRow');
+      const byName = (n) => p.files.find(f => f.name === n);
+      if (b && b.dataset.hide) return setExplorer(false);
+      if (b && b.dataset.new !== undefined) return newFile(b.dataset.new);
+      if (b && b.dataset.ren) return renameFile(byName(b.dataset.ren));
+      if (b && b.dataset.del) return deleteFile(byName(b.dataset.del));
+      if (row && row.dataset.dir) { const d = row.dataset.dir; exClosed.has(d) ? exClosed.delete(d) : exClosed.add(d); prefs.exClosed = [...exClosed]; savePrefs(); return renderTabs(); }
+      if (row && row.dataset.file) switchFile(row.dataset.file);
+    };
+    el.ondblclick = (e) => { const row = e.target.closest('.exFile'); if (row && !e.target.closest('button')) renameFile(p.files.find(f => f.name === row.dataset.file)); };
   }
   function renderTabs() {
     const p = currentProject(); const wrap = $('#fileTabs'); wrap.innerHTML = '';
     const bad = {}; if (lastCompile) for (const d of lastCompile.diags) bad[d.file] = bad[d.file] === 'error' ? 'error' : d.sev;
-    const order = p.files.slice().sort((a, b) => (a.name.startsWith('src') ? 0 : 1) - (b.name.startsWith('src') ? 0 : 1) || a.name.localeCompare(b.name));
-    for (const f of order) {
+    renderExplorer(bad);
+    if (!prefs.explorer) { const tg = document.createElement('button'); tg.className = 'edTool exToggle'; tg.title = 'Show all your files'; tg.textContent = '☰ Files'; tg.onclick = () => setExplorer(true); wrap.appendChild(tg); }
+    const ol = openList(); if (activeFile && !ol.includes(activeFile)) ol.push(activeFile);
+    for (const name of ol) {
+      const f = p.files.find(x => x.name === name); if (!f) continue;
       const t = document.createElement('div'); t.className = 'tab' + (f.name === activeFile ? ' active' : ''); t.title = f.name;
-      t.innerHTML = `${bad[f.name] ? `<span class="dot ${bad[f.name] === 'error' ? 'err' : 'warn'}"></span>` : ''}<span>${esc(f.name.split('/').pop())}</span>` + (/main\.cpp$/.test(f.name) ? '' : `<button class="x" title="Delete file">✕</button>`);
-      t.onclick = async (e) => { if (e.target.classList.contains('x')) { if (await ask({ title: 'Delete file', message: `Delete <b>${esc(f.name)}</b>? This can't be undone.`, ok: 'Delete', danger: true })) { p.files = p.files.filter(x => x !== f); delete docs[f.name]; persist(); if (activeFile === f.name) switchFile(p.files[0].name); else renderTabs(); runLint(); } return; } switchFile(f.name); };
-      t.ondblclick = async () => { const nn = await ask({ title: 'Rename file', input: f.name, ok: 'Rename' }); if (nn && nn !== f.name && !docs[nn]) { docs[nn] = docs[f.name]; delete docs[f.name]; f.name = nn; activeFile = nn; persist(); renderTabs(); } };
+      // two files with the same name (src/a.cpp, test/a.cpp): show the folder too
+      const short = f.name.split('/').pop(), same = ol.filter(n => n.split('/').pop() === short).length > 1;
+      t.innerHTML = `${bad[f.name] ? `<span class="dot ${bad[f.name] === 'error' ? 'err' : 'warn'}"></span>` : ''}<span>${esc(short)}</span>${same ? `<span class="tabDir">${esc(f.name.split('/').slice(0, -1).join('/'))}</span>` : ''}` + (ol.length > 1 ? `<button class="x" title="Close (the file stays in the list)">✕</button>` : '');
+      t.onclick = (e) => { if (e.target.classList.contains('x')) return closeTab(f.name); switchFile(f.name); };
+      t.onauxclick = (e) => { if (e.button === 1) closeTab(f.name); };
+      t.ondblclick = (e) => { if (!e.target.classList.contains('x')) renameFile(f); };
       wrap.appendChild(t);
     }
-    const add = document.createElement('div'); add.className = 'tab add'; add.title = 'Add a file'; add.textContent = '+';
-    add.onclick = async () => { let nn = await ask({ title: 'New file', message: 'File name, e.g. <code>src/autons.cpp</code> or <code>include/autons.h</code>', input: 'src/autons.cpp', ok: 'Create' }); if (!nn) return; nn = nn.trim(); if (!/\.(cpp|c|cc|h|hpp)$/.test(nn)) nn += '.cpp'; if (!nn.includes('/')) nn = (/\.h(pp)?$/.test(nn) ? 'include/' : 'src/') + nn; if (docs[nn]) return switchFile(nn); const content = /\.h(pp)?$/.test(nn) ? '#pragma once\n\n' : (p.style === 'pros' ? '#include "main.h"\n\n' : '#include "vex.h"\n\nusing namespace vex;\n\n'); p.files.push({ name: nn, content }); docs[nn] = CodeMirror.Doc(content, 'text/x-c++src'); persist(); switchFile(nn); };
-    wrap.appendChild(add);
     const sp = document.createElement('span'); sp.className = 'tabSpacer'; wrap.appendChild(sp);
     const pw = document.createElement('button'); pw.className = 'edTool'; pw.id = 'codePopBtn';
     pw.title = 'Open the code in its own window, for example on a second screen'; pw.textContent = '⧉ New window'; pw.onclick = popOutCode;
     wrap.append(pw);
+    const act = wrap.querySelector('.tab.active'); if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   // ------------------------------------------------------------ bigger code editor
   // The code in its own window: the simulator opens a second copy of itself in "code window" mode
@@ -7797,11 +8456,10 @@ const RobotModels = (() => {
       else if (has(/^(src|include)\/JAR-Template\//i) || /JAR-Template|Drive\s+chassis\s*\(/.test(all)) kind = 'jar';
       {
         const code = all.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''), adv = [];
-        if (/^\s*(struct|class)\s+\w+\s*(:[^{;]*)?\{/m.test(code)) adv.push('its own structs or classes');
         if (/\[[&=]?\]\s*\(/.test(code)) adv.push('lambdas');
         if (/\btemplate\s*</.test(code)) adv.push('templates');
-        if (/\benum\s+class\b/.test(code)) adv.push('enum class');
-        if (adv.length) notes.push(`This project uses C++ the simulator can't run yet (${adv.join(', ')}). It will import so you can read it, but it won't build here. Simpler projects that use functions and global variables run fine.`);
+        if (/\boperator\s*[-+*\/=<>!\[(]/.test(code)) adv.push('operator overloading');
+        if (adv.length) notes.push(`This project uses C++ the simulator can't run yet (${adv.join(', ')}). It will import so you can read it, but those parts won't build here.`);
       }
       if (has(/^(src|include)\/EZ-Template\//i) || /\bez::/.test(all)) notes.push('It uses <b>EZ-Template</b>, which the simulator does not include, so its EZ-Template functions will show as errors.');
       if (has(/^(src|include)\/lemlib\//i) || /\blemlib::/.test(all)) notes.push('It uses <b>LemLib</b>, which the simulator does not include, so its LemLib functions will show as errors.');
@@ -8713,7 +9371,7 @@ const RobotModels = (() => {
       ${R('pros::adi::Pneumatics claw(\'A\', false); claw.toggle();', 'pneumatics on 3-wire A')}
       ${R('pros::delay(20); pros::millis();', 'timing')}`;
     const sim = `<h4>About this simulator</h4>
-      <p>Your C++ is translated to run in the browser, so most classroom code works, but it is not a full C++ compiler. Not supported yet: <b>classes/structs</b>, <b>lambdas</b>, <b>templates</b>, <b>references that change the caller's variable</b>, and <b>static</b> local variables (use a global instead). Integer division in plain expressions acts like decimals (7/2 = 3.5), except when stored in an <code>int</code>.</p>
+      <p>Your C++ is translated to run in the browser, so most classroom code works, but it is not a full C++ compiler. Your own <b>structs and classes</b> work: members, methods (inside the class or as <code>Class::method</code> in a .cpp), constructors with initializer lists, overloads, static members, inheritance and virtual methods. Not supported yet: <b>lambdas</b>, <b>templates</b>, <b>operator overloading</b>, <b>references to plain numbers that change the caller's variable</b> (structs and classes passed by reference do work), and <b>static</b> local variables (use a global instead). Integer division in plain expressions acts like decimals (7/2 = 3.5), except when stored in an <code>int</code>.</p>
       <p><b>Wiring comes from your code.</b> There is no device setup screen: declare your motors and sensors in C++ with the ports you use. When a program starts, the Terminal shows what the simulator found. Drive sides come from a <code>drivetrain</code>/<code>smartdrive</code>/JAR <code>Drive</code>, or from names: anything named Left… / Right… (LeftFront, left_mg, LF, RB, driveL…) is a drive side. A motor named Intake or Roller is the intake, a digital out named Claw/Clamp/Piston is the claw, and rotation sensors named Forward/Vertical or Sideways/Horizontal are tracking wheels. The right side of the robot is mounted mirrored, so exactly one drive side must be reversed. The physical robot (wheels, gearing, size, mechanisms, sensor directions) is set in ⚙ Robots.</p>
       <p><b>Game pieces:</b> the robot starts holding its preload Pin. Spin the intake (PORT7) forward to pick up the top Pin or Cup of a stack touching the front of the robot; the claw on 3-wire A grabs one too. A robot can hold <b>one Pin and one Cup</b> (SG6). Spin the intake in reverse near a Goal to place: Pins nest into the Goal or a Cup, Cups go over a Pin.</p>
       <p><b>Scoring (manual v2.2):</b> every <b>visible half</b> of a placed Pin scores: alliance color = 5, yellow = 10 for the alliance that owns it. A half is hidden when it sits inside the Goal or inside the opaque half of a Cup (a clear-side-up Cup is opaque on its lower half). Yellow halves in a Quadrant belong to whoever set that wall's Toggle; push a Toggle and back off for it to count. Yellow halves on the center Goal belong to the alliance with more robots in the Midfield. A robot in the Midfield at the end = 8. After a 15 s autonomous the Terminal shows Autonomous Win Point progress.</p>
@@ -9058,7 +9716,7 @@ const RobotModels = (() => {
     { el: ['#menubar'], title: 'The menus', body: '<b>File</b>: new projects, open, import, save to the cloud.<br><b>Robot</b>: pick or build your robot.<br><b>Field</b>: where your robot plays.<br><b>Match</b>: autonomous or driver control, timer and speed.<br><b>View</b>: 2D / 3D, scenery and light theme.<br><b>Help</b>: this tutorial and the command list.' },
     { el: ['#learnBtn'], title: 'Learn', body: 'Lessons that go from easiest to hardest, for driver control and for autonomous. Each one has code you can try and a <b>Visualize it</b> button that shows your code running line by line. <b>New to coding the robot? Start here.</b>' },
     { el: ['#chipProj', '#chipRobot', '#chipMatch'], title: 'Project, robot and match', body: 'These show which project is open, which robot you are using, and the match mode (autonomous, driver or skills) with its time. Click one to change it.' },
-    { el: ['#fileTabs'], title: 'Your code files', body: '<code>main.cpp</code> is where your program goes. <code>robot-config.cpp</code> says which ports your motors and sensors are plugged into, just like on the real robot.' },
+    { el: ['#explorer', '#fileTabs'], title: 'Your code files', body: 'All your files are listed on the left; click one to open it in a tab. <code>main.cpp</code> is where your program goes. <code>robot-config.cpp</code> says which ports your motors and sensors are plugged into, just like on the real robot.' },
     { el: ['#editor'], title: 'The code editor', body: 'Type your code here. Mistakes get a red underline as you type, and suggestions pop up after <code>.</code> (for example <code>LeftMotor.</code>).<br>Need more room? <b>⧉ New window</b> opens the code in its own window (great on a second screen).' },
     { el: ['#buildBtn', '#runBtn', '#pauseBtn', '#stopBtn', '#resetBtn'], title: 'Build and run', body: '<b>Build</b> checks your code for mistakes.<br><b>▶ Run</b> builds it and starts it on the field.<br><b>❚❚</b> pauses, <b>■ Stop</b> ends the run, and <b>⟲</b> puts the robot back at its starting spot.' },
     { el: ['#fieldWrap'], title: 'The field', body: 'Your robot runs here, on this season\'s field. Before you press Run, you can <b>drag the robot</b> to move it. The timer and score show at the top.' },
