@@ -2660,14 +2660,15 @@ const pinItem = (lo, hi) => ({ kind: 'pin', lo, hi });
 const cupItem = (clearUp) => ({ kind: 'cup', clearUp });
 const itemR = (it) => it.lying !== undefined ? 55 : it.kind === 'cup' ? CUP_R : PIN_R;
 function makeStack(x, y, items) { const st = { x, y, items }; st.r = Math.max(...items.map(itemR)); return st; }
-function buildOverride() {
+function buildOverride(opts = {}) {
   const G = (x, y, kind, color) => Object.assign({ x, y, kind, color, stack: [] }, GOAL_SPEC[kind]);
   const goals = [
     G(0, 0, 'tall', 'neutral'),
     G(-598, 1196, 'short', 'neutral'), G(-1196, 598, 'short', 'neutral'), G(1196, -598, 'short', 'neutral'), G(598, -1196, 'short', 'neutral'),
     G(-1196, -598, 'alliance', 'red'), G(-598, -1196, 'alliance', 'red'), G(598, 1196, 'alliance', 'blue'), G(1196, 598, 'alliance', 'blue'),
   ];
-  for (const g of goals) if (g.color === 'neutral') g.stack.push(pinItem('yellow', 'yellow'));
+  // Teamwork: every neutral Goal starts with a yellow Pin in it; on the Robot Skills field the Goals start empty
+  if (!opts.skills) for (const g of goals) if (g.color === 'neutral') g.stack.push(pinItem('yellow', 'yellow'));
   const toggles = ['N', 'E', 'S', 'W'].map(id => ({ id, owner: null, pending: null, touching: false, turns: 0,
     x: id === 'E' ? FIELD_HALF : id === 'W' ? -FIELD_HALF : 0, y: id === 'N' ? FIELD_HALF : id === 'S' ? -FIELD_HALF : 0 }));
   // Loaders: 137 x 112 mm boxes against the side walls, sticking 95 mm into the field
@@ -2697,15 +2698,16 @@ function buildOverride() {
       elements.push(makeStack(cx + dx * 117, cy + dy * 117, [it]));
     }
   }
-  return { goals, toggles, loaders, elements };
+  return { goals, toggles, loaders, elements, matchLoads: freshLoads(), skills: !!opts.skills };
 }
 // ---------------------------------------------------------- fields you can pick
 // Each field builds the goals, Toggles, Loaders and game pieces the robot plays on.
 // To add a field (a past season's game, a skills layout...): add an entry here with its own build(),
 // plus its 3D model and scoring when the game differs from Override.
 const FIELDS = [
-  { id: 'override', name: 'Override (2026–27)', short: 'Override', sub: 'This season\'s game: Goals, Pins, Cups, Toggles and Loaders', build: buildOverride },
-  { id: 'empty', name: 'Empty practice field', short: 'Empty field', sub: 'Just the walls, Toggles and Loaders: for testing drive and turn code', build: () => { const f = buildOverride(); return { goals: [], toggles: f.toggles, loaders: f.loaders, elements: [] }; } },
+  { id: 'override', name: 'Override · Teamwork', short: 'Override', sub: 'Head-to-head setup: Pins in the neutral Goals; 10 Cups, 10 Pins and 1 yellow Pin per Alliance to load', build: buildOverride },
+  { id: 'override-skills', name: 'Override · Robot Skills', short: 'Skills', sub: 'Skills setup: Goals start empty; 7 Cups, 3 red/yellow and 4 blue/yellow Pins to load', build: () => buildOverride({ skills: true }) },
+  { id: 'empty', name: 'Empty practice field', short: 'Empty field', sub: 'Just the walls, Toggles and Loaders: for testing drive and turn code', build: () => { const f = buildOverride(); return { goals: [], toggles: f.toggles, loaders: f.loaders, elements: [], matchLoads: f.matchLoads }; } },
 ];
 function buildField() { return (FIELDS.find(f => f.id === SIM.fieldId) || FIELDS[0]).build(); }
 // Quadrant of a point: the four triangles split by the diagonals; each has one wall Toggle
@@ -2739,6 +2741,8 @@ function resetWorld() {
   SIM.t = 0; SIM.trail = []; SIM.graph = [];
   SIM.match.phase = 'idle'; SIM.match.startT = null;
   SIM.input.prevButtons = {};
+  // Match Loads put in while stopped stay there for the next free run (handy for testing an auton that loads)
+  if (SIM.stoppedLoads && SIM.match.mode === 'free') for (const [i, kind] of Object.entries(SIM.stoppedLoads)) placeLoad(+i, kind);
 }
 // Realistic-physics errors for this run. A robot with measured values (robot settings -> Measured on the real robot)
 // uses them exactly; anything not measured is picked at random from a typical range each run.
@@ -3488,14 +3492,16 @@ function collide(r) {
     }
   }
   for (const e of F.elements) {
-    if (e.held) continue;
+    if (e.held || e.loader !== undefined) continue;
     const push = rectCircle(r, e.x, e.y, e.r);
     if (push) { e.x += push.x; e.y += push.y; }
   }
   for (let i = 0; i < F.elements.length; i++) {
     const a = F.elements[i];
+    if (a.loader !== undefined) continue;   // a Match Load waiting in a raised Loader stays put
     for (let j = i + 1; j < F.elements.length; j++) {
       const b = F.elements[j];
+      if (b.loader !== undefined) continue;
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), m = a.r + b.r;
       if (d < m && d > 1e-6) { const k = (m - d) / 2 / d; a.x -= dx * k; a.y -= dy * k; b.x += dx * k; b.y += dy * k; }
     }
@@ -3506,6 +3512,93 @@ function collide(r) {
     a.x = Math.max(-FIELD_HALF + a.r, Math.min(FIELD_HALF - a.r, a.x));
     a.y = Math.max(-FIELD_HALF + a.r, Math.min(FIELD_HALF - a.r, a.y));
   }
+  loaderUpdate();
+}
+// ---- Match Loads (SG11) -------------------------------------------------------------------------------------
+// A Drive Team Member drops one Cup with a Pin nested in it into a Loader and raises it; the Robot takes them
+// from the bottom opening, and the Loader comes back down once both are gone. 10 Cups and 10 Pins per Alliance.
+const MATCH_LOADS = 10;
+// What the Alliance Station holds as Match Loads:
+//   head-to-head (field drawing): per Alliance 10 Cups, 10 alliance/yellow Pins, 1 yellow/yellow Pin
+//   Robot Skills (skills field drawing): one shared pool of 7 Cups, 3 red/yellow Pins, 4 blue/yellow Pins
+function freshLoads() { return { red: { cup: MATCH_LOADS, red: MATCH_LOADS, yellow: 1 }, blue: { cup: MATCH_LOADS, blue: MATCH_LOADS, yellow: 1 }, skills: { cup: 7, red: 3, blue: 4 } }; }
+// A load kind is 'cup', 'pin:<color>' or 'cup+pin:<color>' (the Pin nested in the Cup); <color> is the Pin's
+// non-yellow half (red, blue) or yellow for the yellow/yellow Pin. SG11 lets Cups and Pins go in together or alone.
+const PIN_NAME = { red: 'red/yellow', blue: 'blue/yellow', yellow: 'yellow/yellow' };
+function loadHas(kind) { const m = /pin:(\w+)/.exec(kind || ''); return { cup: /^cup/.test(kind || ''), pin: m ? m[1] : null }; }
+function loadLabel(kind) { const h = loadHas(kind); return h.cup && h.pin ? `Cup + ${PIN_NAME[h.pin]} Pin` : h.pin ? `${PIN_NAME[h.pin]} Pin only` : 'Cup only'; }
+const LOAD_KINDS = new Proxy({}, { get: (_, k) => typeof k === 'string' && (k === 'cup' || /^(cup\+)?pin:(red|blue|yellow)$/.test(k)) ? loadLabel(k) : undefined });
+// which Pin colors the menu offers for Loader i in the current mode
+function loadColors(i) {
+  const l = SIM.field && SIM.field.loaders[i]; if (!l) return [];
+  if (isSkills()) return ['red', 'blue'];
+  if (SIM.match.mode === 'free') return ['red', 'blue', 'yellow'];
+  return [l.color, 'yellow'];
+}
+const loaderUsable = (i) => !(isSkills() && SIM.field && SIM.field.loaders[i] && SIM.field.loaders[i].color !== 'red');
+function loadKinds(i) { const cs = loadColors(i); return [...cs.map(c => 'cup+pin:' + c), ...cs.map(c => 'pin:' + c), 'cup']; }
+// the Match Load pool Loader i draws from (null: no limit, e.g. free run)
+function loadPool(i) {
+  const F = SIM.field, l = F && F.loaders[i]; if (!l || !inMatch()) return null;
+  const P = F.matchLoads || (F.matchLoads = freshLoads());
+  return isSkills() ? P.skills : P[l.color];
+}
+function loaderUpdate() {
+  const F = SIM.field; if (!F) return;
+  F.loaders.forEach((l, i) => {
+    const busy = F.elements.some(st => st.loader === i);
+    if (l.raised && !busy) { l.raised = false; SIM.hooks.event && SIM.hooks.event(`${cap(l.color)} Loader ${loaderName(l)} lowered (Match Load taken)`); }
+  });
+}
+const cap = (w) => w[0].toUpperCase() + w.slice(1);
+const loaderName = (l) => (l.y > 0 ? 'far' : 'near') + ' ' + (l.x < 0 ? 'left' : 'right');
+function inMatch() { const M = SIM.match; return M.mode !== 'free' && ['pre', 'main', 'auto', 'driver'].includes(M.phase); }
+const isSkills = () => SIM.match.mode === 'skills' || SIM.match.mode === 'dskills' || !!(SIM.field && SIM.field.skills);
+// Why a Match Load can't go into Loader i right now ('' when it can)
+function loaderBlock(i, kind = 'cup+pin:' + ((SIM.field && SIM.field.loaders[i] || {}).color || 'red')) {
+  const F = SIM.field, l = F && F.loaders[i]; if (!l) return 'no Loader';
+  if (l.raised) return 'this Loader is already raised: the Robot has to take what is in it first';
+  const M = SIM.match, h = loadHas(kind);
+  if (isSkills() && l.color !== 'red') return 'in Robot Skills, Match Loads go in only through the red Loaders (RSC2)';
+  if (inMatch()) {
+    if (M.phase === 'auto' && !isSkills()) return 'Match Loads can only be added during the Driver Controlled Period (SG11)';
+    if (!isSkills() && SIM.robot && SIM.robot.alliance && l.color !== SIM.robot.alliance) return `only your own Alliance's Loaders (you are ${SIM.robot.alliance})`;
+    if (h.pin && !loadColors(i).includes(h.pin)) return `there are no ${PIN_NAME[h.pin]} Match Load Pins ${isSkills() ? 'in Skills' : 'for this Alliance'}`;
+    const left = loadPool(i);
+    if (h.cup && !(left.cup > 0)) return 'no Match Load Cups left';
+    if (h.pin && !(left[h.pin] > 0)) return h.pin === 'yellow' ? 'the yellow/yellow Match Load Pin is already used' : `no ${PIN_NAME[h.pin]} Match Load Pins left`;
+  }
+  return '';
+}
+function placeLoad(i, kind) {
+  const F = SIM.field, l = F && F.loaders[i]; if (!l || l.raised) return;
+  const h = loadHas(kind), items = [];
+  if (h.cup) items.push(cupItem(false));
+  if (h.pin) items.push(pinItem('yellow', h.pin));   // colored half up, as drawn at the Alliance Station
+  if (!items.length) return;
+  const st = makeStack(l.x, l.y, items); st.loader = i;
+  F.elements.push(st); l.raised = true; l.used = (l.used || 0) + 1;
+}
+// take a Match Load back out (only while stopped)
+function loaderEmpty(i) {
+  const F = SIM.field; if (!F) return;
+  for (let k = F.elements.length - 1; k >= 0; k--) if (F.elements[k].loader === i) F.elements.splice(k, 1);
+  if (F.loaders[i]) F.loaders[i].raised = false;
+  if (SIM.stoppedLoads) delete SIM.stoppedLoads[i];
+}
+function loaderAdd(i, kind) {
+  const F = SIM.field, l = F && F.loaders[i]; if (!l) return false;
+  // older names still work: both / pin / cup / bothY / pinY
+  const OLD = { both: 'cup+pin:' + l.color, pin: 'pin:' + l.color, bothY: 'cup+pin:yellow', pinY: 'pin:yellow' };
+  kind = OLD[kind] || kind || 'cup+pin:' + l.color;
+  if (!LOAD_KINDS[kind]) kind = 'cup+pin:' + l.color;
+  const why = loaderBlock(i, kind); if (why) { SIM.hooks.event && SIM.hooks.event('Match Load refused: ' + why); return false; }
+  const left = loadPool(i), h = loadHas(kind);
+  placeLoad(i, kind);
+  if (left) { if (h.cup) left.cup--; if (h.pin) left[h.pin]--; }
+  if (!SIM.running) (SIM.stoppedLoads || (SIM.stoppedLoads = {}))[i] = kind;
+  SIM.hooks.event && SIM.hooks.event(`Match Load (${loadLabel(kind)}) into the ${l.color} Loader ${loaderName(l)}: Loader raised`);
+  return true;
 }
 // ---------------------------------------------------------- mechanisms
 // Each mechanism sits on one side of the robot, has an opening of some width, and holds Pins, Cups or both.
@@ -3669,12 +3762,33 @@ function goalOwner(g) {
   if (q) { const tg = SIM.field.toggles.find(t => t.id === q); return tg ? tg.owner : null; }
   return inMidfield(SIM.robot) ? SIM.robot.alliance : null;   // SC5: more Robots in the Midfield (one robot in this sim)
 }
+const quadColor = (q) => SIDE_QUADS.red.includes(q) ? 'red' : 'blue';
 function computeScore() {
-  const s = { red: 0, blue: 0 }, F = SIM.field;
+  const s = { red: 0, blue: 0 }, F = SIM.field, r = SIM.robot;
+  if (isSkills()) return skillsScore();
   for (const g of F.goals) for (const h of goalHalves(g, goalOwner(g))) if (h.for) s[h.for] += h.color === 'yellow' ? 10 : 5;
-  const r = SIM.robot;
   if (SIM.match.phase === 'ended' && (SIM.match.mode === 'driver' || SIM.match.mode === 'match' || SIM.match.mode === 'dskills') && inMidfield(r)) s[r.alliance] += 8;
   return s;
+}
+// RSC3 Robot Skills: one total. Red/blue Pin halves (5) count only in a Goal in a Quadrant of their color or in the
+// Midfield Goal; yellow halves (10) only when Owned: a Quadrant Goal whose Toggle shows that Quadrant's color, or the
+// Midfield Goal with the Robot ending in the Midfield. +8 for the Robot ending in the Midfield.
+function skillsScore() {
+  const F = SIM.field, r = SIM.robot, parts = { pins: 0, yellow: 0, park: 0 };
+  const midNow = inMidfield(r);
+  for (const g of F.goals) {
+    const q = quadrantOf(g.x, g.y);
+    let owned;
+    if (q) { const tg = F.toggles.find(t => t.id === q); owned = !!(tg && tg.owner === quadColor(q)); }
+    else owned = midNow;
+    for (const h of goalHalves(g, null)) {
+      if (h.color === 'yellow') { if (owned) parts.yellow += 10; }
+      else if (!q || quadColor(q) === h.color) parts.pins += 5;
+    }
+  }
+  if (SIM.match.phase === 'ended' && SIM.match.mode !== 'auto' && SIM.match.mode !== 'free' && midNow) parts.park = 8;
+  const total = parts.pins + parts.yellow + parts.park;
+  return { red: total, blue: 0, skills: total, parts };
 }
 // SC8 Autonomous Win Point check for one alliance
 function autonWinPoint(alliance, strict) {
@@ -4734,7 +4848,7 @@ function apiDescriptor() {
 })();
 
 Object.defineProperty(SIM, 'emptyField', { get() { return SIM.fieldId === 'empty'; }, set(v) { SIM.fieldId = v ? 'empty' : 'override'; } });
-if (typeof module !== 'undefined') module.exports = { FIELDS, wiringReport, assignRoles, ROBOT_DEFAULTS, autonWinPoint, inMidfield, launchNamedTask, taskKilled, SIM, makeRuntime, apiDescriptor, resetWorld, simStep, ROBOT_PRESETS, START_POSITIONS, PORTS, StopSignal, computeScore, FIELD_HALF, IN, sprintf, fieldTags, aiSeeTags, TAG_CODES, goalTagId };
+if (typeof module !== 'undefined') module.exports = { loaderUsable, loaderAdd, loaderEmpty, loadKinds, loadPool, loadLabel, isSkills, loaderBlock, MATCH_LOADS, LOAD_KINDS, inMatch, FIELDS, wiringReport, assignRoles, ROBOT_DEFAULTS, autonWinPoint, inMidfield, launchNamedTask, taskKilled, SIM, makeRuntime, apiDescriptor, resetWorld, simStep, ROBOT_PRESETS, START_POSITIONS, PORTS, StopSignal, computeScore, FIELD_HALF, IN, sprintf, fieldTags, aiSeeTags, TAG_CODES, goalTagId };
 SIM._raycast = () => raycast(SIM.robot);
 
 // ============================================================================
@@ -6638,6 +6752,53 @@ const View3D = (() => {
     }
     // toggles & loaders
     const toggleMeshes = []; const loaderGroup = new THREE.Group(); proc.add(loaderGroup);
+    // ---- Match Loads: Loaders rise while they hold a load; a "+" above each one opens the load menu
+    const cadLoaders = [[], [], [], []], procLoaders = [], loaderLift = [0, 0, 0, 0], LOADER_LIFT = 0.09;
+    function splitGeo(g, keep) {
+      const src = g.index ? g.toNonIndexed() : g, pos = src.attributes.position, nor = src.attributes.normal, P3 = [], N3 = [];
+      for (let t = 0; t < pos.count; t += 3) {
+        const z = (pos.getZ(t) + pos.getZ(t + 1) + pos.getZ(t + 2)) / 3; if (!keep(z)) continue;
+        for (let k = 0; k < 3; k++) { P3.push(pos.getX(t + k), pos.getY(t + k), pos.getZ(t + k)); if (nor) N3.push(nor.getX(t + k), nor.getY(t + k), nor.getZ(t + k)); }
+      }
+      const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.Float32BufferAttribute(P3, 3));
+      if (nor) out.setAttribute('normal', new THREE.Float32BufferAttribute(N3, 3)); else out.computeVertexNormals();
+      return out;
+    }
+    function plusTexture(color) {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 128; const c = cv.getContext('2d');
+      c.fillStyle = '#ffffff'; c.beginPath(); c.arc(64, 64, 56, 0, Math.PI * 2); c.fill();
+      c.lineWidth = 9; c.strokeStyle = color; c.stroke();
+      c.strokeStyle = color; c.lineWidth = 16; c.lineCap = 'round'; c.beginPath(); c.moveTo(34, 64); c.lineTo(94, 64); c.moveTo(64, 34); c.lineTo(64, 94); c.stroke();
+      const t = new THREE.CanvasTexture(cv); t.encoding = THREE.sRGBEncoding; return t;
+    }
+    const plusMats = { red: new THREE.SpriteMaterial({ map: plusTexture('#c8161d'), depthTest: false, transparent: true }), blue: new THREE.SpriteMaterial({ map: plusTexture('#1452d6'), depthTest: false, transparent: true }) };
+    const plusSprites = [0, 1, 2, 3].map(i => { const sp = new THREE.Sprite(plusMats.red); sp.scale.set(0.09, 0.09, 1); sp.renderOrder = 10; sp.userData.loader = i; scene.add(sp); return sp; });
+    function syncLoaders(dt) {
+      const fl = F(); if (!fl) return;
+      fl.loaders.forEach((l, i) => {
+        const target = l.raised ? LOADER_LIFT : 0;
+        loaderLift[i] += Math.sign(target - loaderLift[i]) * Math.min(Math.abs(target - loaderLift[i]), dt * 0.35);
+        for (const m of cadLoaders[i]) m.position.y = loaderLift[i];
+        const pm = procLoaders[i]; if (pm) pm.position.y = pm.userData.baseY + loaderLift[i];
+        const sp = plusSprites[i]; sp.material = plusMats[l.color] || plusMats.red;
+        sp.visible = !l.raised && deps.prefs.loaderPlus !== false && (typeof loaderUsable !== 'function' || loaderUsable(i));
+        sp.position.copy(P(l.x - Math.sign(l.x) * 20, l.y, 0.47 + loaderLift[i]));
+      });
+      for (let i = fl.loaders.length; i < 4; i++) plusSprites[i].visible = false;
+    }
+    const lray = new THREE.Raycaster(), lndc = new THREE.Vector2();
+    function loaderPick(ev) {
+      const r = canvas.getBoundingClientRect(); lndc.set((ev.clientX - r.left) / r.width * 2 - 1, -(ev.clientY - r.top) / r.height * 2 + 1);
+      lray.setFromCamera(lndc, camera); const hit = lray.intersectObjects(plusSprites.filter(s => s.visible), false)[0];
+      return hit ? hit.object.userData.loader : -1;
+    }
+    let lDown = null;
+    canvas.addEventListener('pointerdown', (ev) => { lDown = ev.button === 0 ? { x: ev.clientX, y: ev.clientY } : null; });
+    canvas.addEventListener('pointerup', (ev) => {
+      if (!lDown || Math.hypot(ev.clientX - lDown.x, ev.clientY - lDown.y) > 5) { lDown = null; return; } lDown = null;
+      const i = loaderPick(ev); if (i >= 0 && deps.onLoaderClick) { ev.stopPropagation(); deps.onLoaderClick(i, ev.clientX, ev.clientY); }
+    });
+    canvas.addEventListener('pointermove', (ev) => { if (ev.buttons) return; canvas.style.cursor = loaderPick(ev) >= 0 ? 'pointer' : ''; });
     function buildStatic() {
       toggleMeshes.forEach(m => proc.remove(m)); toggleMeshes.length = 0; loaderGroup.clear();
       for (const t of F().toggles) {
@@ -6655,6 +6816,7 @@ const View3D = (() => {
         const geo = THREE.RoundedBoxGeometry ? new THREE.RoundedBoxGeometry(0.137, 0.365, 0.112, 3, 0.012) : new THREE.BoxGeometry(0.137, 0.365, 0.112);
         const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: c, roughness: 0.4, envMapIntensity: 0.6 }));
         m.position.copy(P(l.x - Math.sign(l.x) * 20, l.y, 0.183)); m.castShadow = m.receiveShadow = true; loaderGroup.add(m);
+        m.userData.baseY = m.position.y; procLoaders[F().loaders.indexOf(l)] = m;
         const lb = makeBlob(0.3, 0.4); lb.position.copy(P(l.x, l.y, 0.0015)); loaderGroup.add(lb);
         const lip = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.02, 0.24), railMat); lip.position.y = 0.19; m.add(lip);
       }
@@ -6775,6 +6937,14 @@ const View3D = (() => {
           if (nm.startsWith('tape') || nm.startsWith('station')) m.renderOrder = 2;
           if (nm.startsWith('toggle_') && nm.length === 8) cadToggles.push({ id: nm.slice(7), mesh: m });
           if (nm.startsWith('goal_')) cadGoals.push(m);
+          if (nm === 'loader_red' || nm === 'loader_blue') {   // one mesh holds both Loaders of a color: split them so each can rise
+            m.updateMatrix(); const g = geo.clone(); g.applyMatrix4(m.matrix);
+            for (const far of [true, false]) {
+              const part = new THREE.Mesh(splitGeo(g, (z) => far ? z < 0 : z > 0), mat); part.castShadow = part.receiveShadow = true;
+              const idx = (nm === 'loader_red' ? 0 : 2) + (far ? 0 : 1); cadLoaders[idx].push(part); cad.add(part);
+            }
+            return;
+          }
           cad.add(m);
         });
         scene.add(cad); proc.visible = false;
@@ -7098,7 +7268,7 @@ const View3D = (() => {
       const now = performance.now(), dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
       const fld = F(); if (!fld) return;
       for (const m of cadGoals) m.visible = fld.goals.length > 0;
-      syncTags();
+      syncTags(); syncLoaders(dt);
       if (goalsBuiltFor !== fld) { buildGoals(); buildStatic(); itemMeshes.forEach(m => elGroup.remove(m)); itemMeshes.clear(); stackBlobs.forEach(b => elGroup.remove(b)); stackBlobs.clear(); }
       const img = deps.getRobotImage(SIM.preset.id); const key = SIM.preset.id + '|' + (img && img.complete && img.naturalWidth ? img.src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(SIM.preset) : '') + '|' + (SIM.preset.height || '') + '|' + shapeKey();
       if (key !== robotKey) buildRobot();
@@ -8429,8 +8599,9 @@ const RobotModels = (() => {
     const s = computeScore();
     if (!silent) {
       conSys(`■ ${reason}`, reason.startsWith('Runtime') ? 'err' : 'sys');
-      conSys(`Score — Red ${s.red} · Blue ${s.blue}`, 'sys');
-      log(reason.startsWith('Runtime') ? 'error' : 'ok', `■ ${reason} · Score: Red ${s.red} – Blue ${s.blue}`);
+      const sc = s.skills !== undefined ? `Skills score ${s.skills} (Pins ${s.parts.pins} + yellow ${s.parts.yellow} + Midfield ${s.parts.park})` : `Score — Red ${s.red} · Blue ${s.blue}`;
+      conSys(sc, 'sys');
+      log(reason.startsWith('Runtime') ? 'error' : 'ok', `■ ${reason} · ${s.skills !== undefined ? 'Skills score ' + s.skills : `Score: Red ${s.red} – Blue ${s.blue}`}`);
     }
     setState(reason.length > 34 ? reason.slice(0, 34) + '…' : reason);
     setRunUI(false);
@@ -8496,7 +8667,7 @@ const RobotModels = (() => {
   $('#stopBtn').onclick = () => endProgram('Stopped');
   $('#pauseBtn').onclick = togglePause;
   function togglePause() { if (!SIM.running) return; SIM.paused = !SIM.paused; $('#pauseBtn').textContent = SIM.paused ? '▶' : '❚❚'; setState(SIM.paused ? 'Paused' : mode2label(SIM.match.phase)); }
-  $('#resetBtn').onclick = () => { if (SIM.prog && !SIM.prog.stopped) endProgram('Stopped', true); SIM.running = false; resetSim(); SIM.prog = null; setState('Ready'); setRunUI(false); clearRunMarks(); };
+  $('#resetBtn').onclick = () => { SIM.stoppedLoads = null; if (SIM.prog && !SIM.prog.stopped) endProgram('Stopped', true); SIM.running = false; resetSim(); SIM.prog = null; setState('Ready'); setRunUI(false); clearRunMarks(); };
 
   // ------------------------------------------------------------- input
   // Driving is controller-only: a VEX V5 controller plugged in with USB (it shows up as a game controller),
@@ -8682,7 +8853,18 @@ const RobotModels = (() => {
       const sx = Math.sign(l.x); const [zx0, zy0] = P2(sx < 0 ? -1809 : 1495, l.y + 322), [zx1, zy1] = P2(sx < 0 ? -1495 : 1809, l.y - 322);
       c.strokeStyle = l.color === 'red' ? '#e5484dcc' : '#3b82f6cc'; c.lineWidth = Math.max(1, 25 * K); c.strokeRect(zx0, zy0, zx1 - zx0, zy1 - zy0);
       const b = l.box; const [x0, y0] = P2(b.x0, b.y1), [x1, y1] = P2(b.x1, b.y0);
-      c.fillStyle = l.color === 'red' ? '#c23238' : '#2d63c8'; rr(c, x0, y0, x1 - x0, y1 - y0, 3); c.fill(); c.strokeStyle = '#0008'; c.lineWidth = 1; c.stroke();
+      c.fillStyle = l.color === 'red' ? (l.raised ? '#e0767a' : '#c23238') : (l.raised ? '#7ea3e6' : '#2d63c8'); rr(c, x0, y0, x1 - x0, y1 - y0, 3); c.fill();
+      c.strokeStyle = l.raised ? '#fff' : '#0008'; c.lineWidth = l.raised ? 1.5 : 1; c.setLineDash(l.raised ? [3, 2] : []); c.stroke(); c.setLineDash([]);
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rad = Math.max(6, Math.min(x1 - x0, y1 - y0) * 0.36);
+      if (!l.raised && loaderUsable(F.loaders.indexOf(l))) {   // "+": click to put a Match Load in
+        const hot = loaderHover === F.loaders.indexOf(l);
+        c.fillStyle = hot ? '#fff' : '#ffffffd9'; c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.fill();
+        c.strokeStyle = l.color === 'red' ? '#a3151a' : '#123f9c'; c.lineWidth = Math.max(1.5, rad * 0.32); c.lineCap = 'round';
+        c.beginPath(); c.moveTo(cx - rad * 0.55, cy); c.lineTo(cx + rad * 0.55, cy); c.moveTo(cx, cy - rad * 0.55); c.lineTo(cx, cy + rad * 0.55); c.stroke(); c.lineCap = 'butt';
+      } else if (l.raised) {           // raised: a small up arrow on the wall side
+        const wx = Math.sign(l.x) < 0 ? x0 - rad * 0.9 : x1 + rad * 0.9;
+        c.fillStyle = '#fff'; c.beginPath(); c.moveTo(wx, cy - rad * 0.8); c.lineTo(wx - rad * 0.55, cy + rad * 0.2); c.lineTo(wx + rad * 0.55, cy + rad * 0.2); c.closePath(); c.fill();
+      }
     }
     // toggles (on top of the wall)
     for (const t of F.toggles) {
@@ -8809,9 +8991,21 @@ const RobotModels = (() => {
   // field interaction
   const measure = { on: false, pt: null };
   let drag = null;
+  // Match Loads: click a Loader for the menu (Cup + Pin, Pin only, Cup only)
+  let loaderHover = -1;
+  function loaderAt(p) {
+    const F = SIM.field; if (!F) return -1;
+    return F.loaders.findIndex(l => p.x > l.box.x0 - 25 && p.x < l.box.x1 + 25 && p.y > l.box.y0 - 15 && p.y < l.box.y1 + 15);
+  }
+  fieldC.addEventListener('click', (e) => {
+    if (drag || measure.on) return;
+    const rect = fieldC.getBoundingClientRect(); const i = loaderAt(fromPx(e.clientX - rect.left, e.clientY - rect.top));
+    if (i >= 0) { e.stopPropagation(); showLoaderMenu(i, e.clientX, e.clientY); }
+  });
   fieldC.addEventListener('pointerdown', (e) => {
     fieldC.focus();
     const rect = fieldC.getBoundingClientRect(); const p = fromPx(e.clientX - rect.left, e.clientY - rect.top);
+    if (!measure.on && loaderAt(p) >= 0) return;
     const l = toLocalPt(SIM.robot, p);
     const onRobot = Math.abs(l.x) <= SIM.robot.W / 2 + 20 && Math.abs(l.y) <= SIM.robot.L / 2 + 20;
     if (measure.on && !onRobot) { measure.pt = p; return; }
@@ -8824,6 +9018,8 @@ const RobotModels = (() => {
     if (drag) {
       const r = SIM.robot; r.x = Math.max(-FIELD_HALF + 150, Math.min(FIELD_HALF - 150, p.x + drag.dx)); r.y = Math.max(-FIELD_HALF + 150, Math.min(FIELD_HALF - 150, p.y + drag.dy));
       setCustomStart();
+    } else if ((loaderHover = loaderAt(p)) >= 0 && !measure.on) {
+      fieldC.style.cursor = 'pointer';
     } else if (!SIM.running) {
       const l = toLocalPt(SIM.robot, p); fieldC.style.cursor = (Math.abs(l.x) <= SIM.robot.W / 2 && Math.abs(l.y) <= SIM.robot.L / 2) ? 'grab' : (measure.on ? 'crosshair' : 'default');
     } else fieldC.style.cursor = measure.on ? 'crosshair' : 'default';
@@ -8863,7 +9059,7 @@ const RobotModels = (() => {
       try {
         await View3D.ensureThree();
         await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));   // let the 'Loading 3D…' label paint first
-        v3 = window.__v3 = View3D.create($('#view3dWrap'), { SIM, prefs, getRobotImage: robotImg, getRobotModel: (p) => RobotModels.object(p), modelMotorBox: (m) => modelMotorBox(m), robotModelKey: (p) => RobotModels.key(p), onCAD: (ok, why) => { conSys(ok ? '3D: loaded the official field CAD models' : `3D: could not load the field CAD models (${why || 'unknown error'}) — showing the simplified field`, ok ? 'sys' : 'err'); $('#statePill').textContent = ok ? (SIM.running ? $('#statePill').textContent : 'Ready') : 'Simplified field'; }, onLowQuality: () => conSys('3D view switched to fast mode (no shadows) to keep the simulation smooth on this computer', 'sys'), onPointerDown: () => { if (!SIM.running) showHint('Switch to 2D (button on the right) to drag the robot or measure. Drag here to orbit, scroll to zoom, right-drag to pan.'); } });
+        v3 = window.__v3 = View3D.create($('#view3dWrap'), { SIM, prefs, getRobotImage: robotImg, getRobotModel: (p) => RobotModels.object(p), modelMotorBox: (m) => modelMotorBox(m), robotModelKey: (p) => RobotModels.key(p), onCAD: (ok, why) => { conSys(ok ? '3D: loaded the official field CAD models' : `3D: could not load the field CAD models (${why || 'unknown error'}) — showing the simplified field`, ok ? 'sys' : 'err'); $('#statePill').textContent = ok ? (SIM.running ? $('#statePill').textContent : 'Ready') : 'Simplified field'; }, onLowQuality: () => conSys('3D view switched to fast mode (no shadows) to keep the simulation smooth on this computer', 'sys'), onLoaderClick: (i, x, y) => showLoaderMenu(i, x, y), onPointerDown: () => { if (!SIM.running) showHint('Switch to 2D (button on the right) to drag the robot or measure. Drag here to orbit, scroll to zoom, right-drag to pan.'); } });
         v3.setCamera(prefs.cam || 'orbit'); $('#camSel').value = prefs.cam || 'orbit';
       } catch (e) { conSys('Could not load the 3D view: ' + e.message, 'err'); $('#view3dBtn').disabled = false; return set3D(false); }
       $('#view3dBtn').disabled = false; if (!SIM.running) setState('Ready');
@@ -9087,7 +9283,7 @@ const RobotModels = (() => {
     } else { const pl = MODES[prefs.mode]; tt = pl[0].len ? fmtClock(pl.reduce((s, p) => s + p.len, 0)) : '0:00.0'; }
     $('#timerPill').textContent = tt;
     $('#timerPill').className = 'pill' + (SIM.running && P && !P.stopped ? ' live' : '');
-    if (SIM.field) { const s = computeScore(); $('#scoreRed').textContent = `RED ${s.red}`; $('#scoreBlue').textContent = `BLUE ${s.blue}`; }
+    if (SIM.field) { const s = computeScore(); $('#scoreRed').textContent = s.skills !== undefined ? `SKILLS ${s.skills}` : `RED ${s.red}`; $('#scoreBlue').textContent = `BLUE ${s.blue}`; $('#scoreBlue').hidden = s.skills !== undefined; }
     $('#stTime').textContent = `t = ${(SIM.t / 1000).toFixed(2)} s`;
     if (ts - lastPanel > 120) {
       lastPanel = ts;
@@ -9121,7 +9317,13 @@ const RobotModels = (() => {
   
   $('#robotSel').onchange = (e) => { setRobot(e.target.value); const proj = currentProject(); if (proj) { log('info', `Robot changed to ${SIM.preset.name}. If ports or cartridges differ, update your robot configuration (⋯ → Reset files to template regenerates it).`); } };
   $('#startSel').onchange = (e) => { prefs.start = e.target.value; savePrefs(); applyStart(); if (!SIM.running) resetSim(); };
-  $('#modeSel').onchange = (e) => { prefs.mode = e.target.value; savePrefs(); };
+  $('#modeSel').onchange = (e) => {
+    prefs.mode = e.target.value; savePrefs();
+    // Robot Skills matches go with the Skills field setup, head-to-head matches with the Teamwork setup
+    const sk = prefs.mode === 'skills' || prefs.mode === 'dskills', head = prefs.mode === 'auto' || prefs.mode === 'driver' || prefs.mode === 'match';
+    if (sk && prefs.field === 'override') setField('override-skills');
+    else if (head && prefs.field === 'override-skills') setField('override');
+  };
   $('#speedSel').onchange = (e) => { prefs.speed = e.target.value; SIM.speed = +e.target.value; anchorClock(); savePrefs(); };
   $('#realChk').onchange = (e) => { prefs.realistic = e.target.checked; savePrefs(); };
   $('#projSel').onchange = (e) => { if (SIM.prog && !SIM.prog.stopped) endProgram('Stopped', true); openProject(e.target.value); };
@@ -10482,6 +10684,32 @@ const RobotModels = (() => {
       { t: 'note', label: 'Field: VEX V5RC Override, positions and models from VEX\'s official field CAD. Rules: game manual v2.2.' },
     ],
   };
+  let loaderMenuIdx = 0;
+  MENUS.loader = () => {
+    const F = SIM.field, i = loaderMenuIdx, l = F && F.loaders[i]; if (!l) return [];
+    const where = (l.y > 0 ? 'far' : 'near') + ' ' + (l.x < 0 ? 'left' : 'right') + ' corner';
+    const out = [{ t: 'h', label: `${l.color === 'red' ? 'Red' : 'Blue'} Loader · ${where}` }];
+    if (l.raised) {
+      out.push({ t: 'note', label: 'Raised: it comes back down once the Robot has taken everything out of the bottom.' });
+      if (!SIM.running) out.push({ t: 'item', label: 'Take the Match Load out', action: () => { loaderEmpty(i); drawField(); } });
+      return out;
+    }
+    const kinds = loadKinds(i);
+    kinds.forEach((kind, k) => {
+      const why = loaderBlock(i, kind);
+      if (k && kind.startsWith('pin:') && kinds[k - 1].startsWith('cup+')) out.push({ t: 'sep' });
+      if (kind === 'cup') out.push({ t: 'sep' });
+      out.push({ t: 'item', label: '+ ' + loadLabel(kind), sub: why || (kind.startsWith('cup+') ? 'The Pin goes in nested in the Cup' : ''), disabled: !!why, action: () => { loaderAdd(i, kind); drawField(); } });
+    });
+    const left = loadPool(i);
+    if (left && isSkills()) out.push({ t: 'note', label: `Skills Match Loads left: ${left.cup} Cups, ${left.red} red/yellow Pins, ${left.blue} blue/yellow Pins` });
+    else if (left) out.push({ t: 'note', label: `${l.color === 'red' ? 'Red' : 'Blue'} Match Loads left: ${left.cup} Cups, ${left[l.color]} ${l.color}/yellow Pins, ${left.yellow} yellow/yellow Pin` });
+    else if (!SIM.running) out.push({ t: 'note', label: 'Free run: any Pin color, no limit. Put in while stopped, it stays in for every free run until you take it out or press Reset.' });
+    out.push({ t: 'note', label: isSkills() ? 'Robot Skills (RSC2, RSC4): 7 Cups, 3 red/yellow and 4 blue/yellow Pins, only through the red Loaders, any time.'
+      : 'Head-to-head (SG11): only your own Alliance\'s Loaders, only in the Driver Controlled Period; 10 Cups, 10 Pins and 1 yellow/yellow Pin each.' });
+    return out;
+  };
+  function showLoaderMenu(i, x, y) { loaderMenuIdx = i; showMenu('loader', { getBoundingClientRect: () => ({ left: x, bottom: y, top: y, right: x }) }); }
   function showMenu(name, anchor) {
     const items = MENUS[name]();
     panel.innerHTML = '';
@@ -10498,7 +10726,7 @@ const RobotModels = (() => {
     panel.hidden = false;
     const r = anchor.getBoundingClientRect();
     const left = Math.min(r.left, window.innerWidth - panel.offsetWidth - 8);
-    panel.style.left = Math.max(8, left) + 'px'; panel.style.top = (r.bottom + 4) + 'px';
+    panel.style.left = Math.max(8, left) + 'px'; panel.style.top = Math.max(8, Math.min(r.bottom + 4, window.innerHeight - panel.offsetHeight - 8)) + 'px';
     openMenu = name; openBtn = anchor;
     $$('[data-menu]').forEach(b => b.classList.toggle('open', b === anchor));
   }
