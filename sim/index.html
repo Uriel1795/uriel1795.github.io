@@ -6794,8 +6794,9 @@ const View3D = (() => {
     }
     let lDown = null;
     canvas.addEventListener('pointerdown', (ev) => { lDown = ev.button === 0 ? { x: ev.clientX, y: ev.clientY } : null; });
-    canvas.addEventListener('pointerup', (ev) => {
-      if (!lDown || Math.hypot(ev.clientX - lDown.x, ev.clientY - lDown.y) > 5) { lDown = null; return; } lDown = null;
+    // open on click (not pointerup): the click that follows a pointerup would otherwise reach the page and close the menu
+    canvas.addEventListener('click', (ev) => {
+      const moved = !lDown || Math.hypot(ev.clientX - lDown.x, ev.clientY - lDown.y) > 5; lDown = null; if (moved) return;
       const i = loaderPick(ev); if (i >= 0 && deps.onLoaderClick) { ev.stopPropagation(); deps.onLoaderClick(i, ev.clientX, ev.clientY); }
     });
     canvas.addEventListener('pointermove', (ev) => { if (ev.buttons) return; canvas.style.cursor = loaderPick(ev) >= 0 ? 'pointer' : ''; });
@@ -7342,7 +7343,7 @@ const View3D = (() => {
     loadCAD();
     // for tests and screenshots: put the orbit camera at a field point (mm, mm, m) looking at another
     const aim = (x, y, h, tx, ty, th) => { setCamera('orbit'); camera.position.copy(P(x, y, h)); controls.target.copy(P(tx, ty, th)); controls.update(); };
-    return { update, resize, setCamera, setScenery, setVisible, aim, SCENERY_NAMES: Object.fromEntries(Object.entries(SCENERY).map(([k, v]) => [k, v.name])), canvas, get mode() { return camMode; }, get renderCost() { return renderCost; }, get modelLive() { return modelLive; }, heldRise: (k) => heldRise(k) };
+    return { update, resize, setCamera, setScenery, setVisible, aim, plusAt: (i) => { const v = plusSprites[i].position.clone().project(camera), r = canvas.getBoundingClientRect(); return plusSprites[i].visible ? [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height] : null; }, SCENERY_NAMES: Object.fromEntries(Object.entries(SCENERY).map(([k, v]) => [k, v.name])), canvas, get mode() { return camMode; }, get renderCost() { return renderCost; }, get modelLive() { return modelLive; }, heldRise: (k) => heldRise(k) };
   }
   return { ensureThree, create };
 })();
