@@ -1866,7 +1866,7 @@ function assignRoles() {
   if (parsePorts(W.intake).length) { intake.clear(); parsePorts(W.intake).forEach(x => intake.add(x.port)); }
   const lift = {}, other = {};
   // a lift or motor part with no ports in the robot settings: the code's motors named like it drive it
-  const byName = {};
+  const byName = {}, written = new Set(parts.flatMap(q => (q.kind === 'lift' || q.kind === 'motor') ? parsePorts(q.ports).map(x => x.port) : []));
   for (const pt of parts) {
     if ((pt.kind !== 'lift' && pt.kind !== 'motor') || parsePorts(pt.ports).length) continue;
     const words = pt.kind === 'lift' ? ['lift', 'dr4b', 'fourbar', 'elev', ...nameTokens(pt.name || '')] : nameTokens(pt.name || '').filter(w => w.length > 2 && !/^(motor|motors|the|and)$/.test(w));
@@ -1874,7 +1874,7 @@ function assignRoles() {
     for (const { name, obj } of SIM.devices) {
       if (!(obj instanceof VexMotor || obj instanceof ProsMotor)) continue;
       if (!nameTokens(name).some(t => words.some(w => t === w || t.startsWith(w)))) continue;
-      for (const m of motorRevOf(obj)) if (!byName[m.port]) byName[m.port] = { id: pt.id, kind: pt.kind, rev: m.rev };
+      for (const m of motorRevOf(obj)) if (!byName[m.port] && !written.has(m.port)) byName[m.port] = { id: pt.id, kind: pt.kind, rev: m.rev };
     }
   }
   SIM.autoParts = byName;
@@ -1940,7 +1940,8 @@ function wiringReport() {
     for (const d of SIM.devices) {
       if (d.obj instanceof VexMotorGroup || d.obj instanceof VexDrivetrain || d.obj instanceof JarDrive || (d.obj instanceof ProsMotor && d.obj.parts.length > 1)) continue;
       const ports = motorPortsOf(d.obj); if (!ports.length) continue;
-      const free = ports.filter(n => !r.L.includes(n) && !r.R.includes(n) && !r.intake.includes(n));
+      // motors a part in the robot settings already owns (lift, motor part, arm) aren't "other"
+      const free = ports.filter(n => !r.L.includes(n) && !r.R.includes(n) && !r.intake.includes(n) && !(r.lift && r.lift[n]) && !(r.other && r.other[n]) && !armsOf(p).some(a => armPortOf(a) === String(n)));
       if (free.length && !free.every(n => SIM.autoParts && SIM.autoParts[n])) other.push({ name: d.name, ports: free, known: free.every(n => known.has(n)) });
     }
     // parts that found their motors by name (no ports in the robot settings)
@@ -5694,6 +5695,12 @@ const View3D = (() => {
           else { const m = linkMotor(lv.link); if (m) a = m.pos * Math.PI / 180; }
           lv.pivot.rotation[lv.axis] = -a;
         }
+        if (lv.kind === 'ride') {
+          const pt = lv.rig && lv.rig.pt;
+          if (pt) { const st = SIM.lifts && SIM.lifts[pt.id] ? SIM.lifts[pt.id].deg : 0, dl = RobotModels.rigDelta(SIM.preset, lv.rig, st), mats = RobotModels.rigPose(lv.rig, dl.deg, dl.slide);
+            lv.holder.matrix.copy(mats.carriage || new THREE.Matrix4()); lv.holder.matrixWorldNeedsUpdate = true; }
+          continue;
+        }
         if (lv.kind === 'rig' && lv.rig) {
           const pt = lv.rig.pt; let stateDeg = 0;
           if (pt.kind === 'lift') stateDeg = (SIM.lifts && SIM.lifts[pt.id] ? SIM.lifts[pt.id].deg : 0);
@@ -5998,6 +6005,8 @@ const RobotModels = (() => {
     return '';
   }
   // The link a piece ends up with: its own tag, else its group's
+  // the lift a piece rides on (mounted on its carriage / top): its own setting, else its group's
+  function ridesOf(p, pc) { const T = p.modelTags || {}; const own = T.pieces && T.pieces[pc.key]; const id = (own && own.rides) || (T.groupRides && T.groupRides[pc.group]) || ''; return id && (p.parts || []).some(q => q.id === id && q.kind === 'lift') ? id : ''; }
   function linkOf(p, pc) { const T = p.modelTags || {}; const own = T.pieces && T.pieces[pc.key]; return (own && own.link) || (T.groups && T.groups[pc.group]) || ''; }
   // only things a motor turns can spin pieces: the drive, the intake, and lifts / motors / motor-driven Toggle mechanisms
   function motorLink(p, link) {
@@ -6035,7 +6044,7 @@ const RobotModels = (() => {
     if (pt.kind === 'motor') return 'spin+swing';
     return null;
   }
-  const ROLE_NAMES = { slide: 'Slides up (carriage)', still: 'Stays still', bar1: 'Lower bar (swings)', bar2: 'Upper bar (DR4B, swings back)', top: 'Moves with the top', rigid: 'Moves with the nearest bar', swing: 'Turns about the axle' };
+  const ROLE_NAMES = { slide: 'Slides up (carriage)', half: 'Moves half as far (cascade middle stage)', still: 'Stays still', bar1: 'Lower bar (swings)', bar2: 'Upper bar (DR4B, swings back)', top: 'Moves with the top', rigid: 'Moves with the nearest bar', swing: 'Turns about the axle' };
   // Find the axle by itself: the round piece (usually the gear the motor drives) that the most bars have an end on.
   function autoPivot(p, info, link) {
     const ps = info.list.filter(q => linkOf(p, q) === link); if (!ps.length) return null;
@@ -6070,11 +6079,83 @@ const RobotModels = (() => {
       // a linear lift: upright rails and towers stay, the chain stays (it loops), the carriage slides up
       const same = {}; for (const q of pieces) { const k2 = q.dims.join('x'); same[k2] = (same[k2] || 0) + 1; }
       const railOrChain = (q) => (q.pca && q.pca.len >= 0.07 && q.pca.len >= 3 * q.pca.width && Math.abs(q.pca.dir[1]) > 0.85) || (q.dims[0] < 25 && same[q.dims.join('x')] >= 10);
-      for (const q of pieces) { const o = own(q); roles.set(q.key, { role: o === 'still' ? 'still' : o === 'slide' ? 'slide' : kind === 'lift' ? (railOrChain(q) ? 'still' : 'slide') : 'swing' }); }
+      for (const q of pieces) { const o = own(q); roles.set(q.key, { role: o === 'still' ? 'still' : o === 'slide' ? 'slide' : o === 'half' ? 'slide' : kind === 'lift' ? (railOrChain(q) ? 'still' : 'slide') : 'swing', frac: o === 'half' ? 0.5 : 1 }); }
+      // A cascade lift: nested stages that telescope up, each riding on the one below. When the lift is down the
+      // stages sit side by side, so they're told apart by how far out they are: the outermost upright rails are the
+      // base (fixed to the robot), each pair further in is the next stage. With M moving levels (the stages plus the
+      // carriage), stage i rises i/M of the carriage's travel.
+      const isUpright = (q) => q.pca && q.pca.len >= 0.07 && q.pca.len >= 3 * q.pca.width && Math.abs(q.pca.dir[1]) > 0.85;
+      const rails = kind === 'lift' ? pieces.filter(q => !own(q) && isUpright(q)) : [];
+      let found = 1, railLen = 0;
+      if (rails.length >= 2) {
+        const mid = pieces.reduce((c, q) => c.add(q.center), new THREE.Vector3()).multiplyScalar(1 / pieces.length);
+        // the base may be in another group (often the frame): still uprights right beside the lift's rails
+        const lifted = new Set(pieces.map(q => q.key));
+        const outside = info.list.filter(q => !lifted.has(q.key) && isUpright(q) && (linkOf(p, q) === 'none' || !linkOf(p, q))
+          && rails.some(r => Math.hypot(q.center.x - r.center.x, q.center.z - r.center.z) < 0.04 && Math.min(q.box.max.y, r.box.max.y) - Math.max(q.box.min.y, r.box.min.y) > 0.05));
+        const clusterBy = (ax, list) => {
+          const d = list.map(q => ({ q, d: Math.abs(q.center.getComponent(ax) - mid.getComponent(ax)) })).sort((a, b) => b.d - a.d);
+          const groups = []; for (const x of d) { const g = groups[groups.length - 1]; if (g && g.d - x.d < 0.006) { g.items.push(x.q); g.d = x.d; } else groups.push({ d: x.d, items: [x.q] }); }
+          return groups;
+        };
+        const gx = clusterBy(0, rails), gz = clusterBy(2, rails), ax = gz.length > gx.length ? 2 : 0;
+        let groups = (ax === 2 ? gz : gx).slice(0, 6);
+        // where the base is: outside the lift group, or else the lift group's outermost rails
+        const baseD = outside.length ? outside.reduce((a, q) => a + Math.abs(q.center.getComponent(ax) - mid.getComponent(ax)), 0) / outside.length : groups[0].d;
+        const baseInside = !outside.length;
+        // stages in order of how close they are to the base
+        groups = groups.map(g => Object.assign(g, { gap: Math.abs(g.d - baseD), len: Math.max(...g.items.map(q => q.pca.len)) })).sort((a, b) => a.gap - b.gap);
+        railLen = rails.map(q => q.pca.len).sort((a, b) => a - b)[Math.floor(rails.length / 2)];
+        const longest = Math.max(...groups.map(g => g.len));
+        const moving = baseInside ? groups.slice(1) : groups;   // rail stages that move
+        // a short pair of rails at the end is the carriage (it goes the full height)
+        const carriageRails = moving.length && moving[moving.length - 1].len < 0.6 * longest ? moving[moving.length - 1] : null;
+        const stageRails = carriageRails ? moving.slice(0, -1) : moving;
+        found = stageRails.length + 1 + (baseInside || outside.length ? 1 : 0) - 1;   // moving levels: stages + carriage
+        found = Math.max(1, stageRails.length + 1);
+        const want = Math.max(1, Math.min(6, +pt.stages ? +pt.stages - (+pt.stages > 1 ? 0 : 0) : found));
+        if (want > 1 || carriageRails) {
+          const M = Math.max(want, stageRails.length + 1);
+          if (baseInside) for (const q of groups[0].items) roles.set(q.key, { role: 'still' });
+          stageRails.forEach((g, i) => { for (const q of g.items) roles.set(q.key, { role: 'slide', frac: (i + 1) / M, stage: i + 1 }); });
+          if (carriageRails) for (const q of carriageRails.items) roles.set(q.key, { role: 'slide', frac: 1 });
+          // brackets and spacers on a stage move with that stage (touching its rails but no carriage rails)
+          const touch = (q, list) => list.some(r => q.box.distanceToPoint(r.center) < r.pca.len / 2 + 0.004 && q.box.clone().expandByScalar(0.004).intersectsBox(r.box));
+          for (const q of pieces) {
+            const r = roles.get(q.key); if (own(q) || isUpright(q) || !r || r.role !== 'slide') continue;
+            if (carriageRails && touch(q, carriageRails.items)) continue;
+            // with no carriage rails, the carriage rides on the innermost stage: what touches that is the carriage
+            const last = carriageRails ? stageRails.length - 1 : stageRails.length - 2;
+            if (!carriageRails && stageRails.length && touch(q, stageRails[stageRails.length - 1].items)) continue;
+            for (let i = last; i >= 0; i--) if (touch(q, stageRails[i].items)) { roles.set(q.key, { role: 'slide', frac: (i + 1) / M, stage: i + 1 }); break; }
+          }
+        }
+        // the chain that drives a cascade runs along the stages: each link moves with the rail it's beside
+        if (want > 1 || carriageRails) {
+          const M = Math.max(want, stageRails.length + 1);
+          const allRails = [...outside.map(q => ({ q, r: { role: 'still' } })), ...(baseInside ? groups[0].items.map(q => ({ q, r: { role: 'still' } })) : []),
+            ...stageRails.flatMap((g, i) => g.items.map(q => ({ q, r: { role: 'slide', frac: (i + 1) / M, stage: i + 1 } }))), ...(carriageRails ? carriageRails.items.map(q => ({ q, r: { role: 'slide', frac: 1 } })) : [])];
+          const same = {}; for (const q of pieces) { const k2 = q.dims.join('x'); same[k2] = (same[k2] || 0) + 1; }
+          for (const q of pieces) {
+            if (own(q) || isUpright(q) || !(q.dims[0] < 25 && same[q.dims.join('x')] >= 10)) continue;
+            const near = allRails.map(x => ({ x, d: Math.hypot(q.center.x - x.q.center.x, q.center.z - x.q.center.z) + (q.center.y < x.q.box.min.y ? x.q.box.min.y - q.center.y : q.center.y > x.q.box.max.y ? q.center.y - x.q.box.max.y : 0) })).sort((a, b) => a.d - b.d)[0];
+            if (near) roles.set(q.key, Object.assign({}, near.x.r));
+          }
+        }
+        found = Math.max(1, stageRails.length + 1);
+      }
+      // how far it can rise, from the model: the carriage's top now (all the way down) to the top of the rails
+      let slideTop = -Infinity, railTop = -Infinity;
+      for (const q of pieces) { const r = roles.get(q.key); if (r.role === 'slide' && (r.frac == null || r.frac >= 1)) slideTop = Math.max(slideTop, q.box.max.y); else railTop = Math.max(railTop, q.box.max.y); }
+      const stagesNow = Math.max(1, +pt.stages || found);   // moving levels (stages + carriage)
+      // nested cascade: the model can't show how far it extends, so estimate each level adds a rail length less ~2" of overlap
+      const modelHeights = kind !== 'lift' || !isFinite(slideTop) ? null
+        : stagesNow > 1 && railLen > 0.1 ? { down: slideTop, top: slideTop + stagesNow * (railLen - 0.05), estimate: true, stages: stagesNow }
+        : isFinite(railTop) && railTop > slideTop + 0.02 ? { down: slideTop, top: railTop } : null;
       // which way is "out / up" for an arm: the way that lifts the pieces' middle
       let sign = 1;
       if (kind === 'swing') { const c = new THREE.Vector3(); pieces.forEach(q => c.add(q.center)); c.multiplyScalar(1 / Math.max(1, pieces.length)); const r = c.clone().sub(P).applyAxisAngle(A, 0.1).add(P); sign = r.y >= c.y ? 1 : -1; }
-      return { kind, P, A, sign, roles, pt, pose: pv.pose || 'down' };
+      return { kind, P, A, sign, roles, pt, pose: pv.pose || 'down', modelHeights: typeof modelHeights !== 'undefined' ? modelHeights : null, stagesFound: typeof found !== 'undefined' ? found : 1 };
     }
     const dr4b = liftSpec(pt).type === 'dr4b';
     const isBar = (q) => q.pca && q.pca.len >= 0.07 && q.pca.len >= 3 * q.pca.width;
@@ -6129,8 +6210,8 @@ const RobotModels = (() => {
       return out;
     }
     if (rig.roles.size && [...rig.roles.values()].some(r => r.role === 'slide')) {
-      const m = new THREE.Matrix4().makeTranslation(0, liftFracDelta || 0, 0);
-      for (const [key, r] of rig.roles) if (r.role === 'slide') out.set(key, m);
+      for (const [key, r] of rig.roles) if (r.role === 'slide') out.set(key, new THREE.Matrix4().makeTranslation(0, (liftFracDelta || 0) * (r.frac == null ? 1 : r.frac), 0));
+      out.carriage = new THREE.Matrix4().makeTranslation(0, liftFracDelta || 0, 0);
       return out;
     }
     const M1 = new Map(), M2 = new Map(), F1 = new Map(), F2 = new Map();
@@ -6145,6 +6226,11 @@ const RobotModels = (() => {
       else if (r.role === 'rigid') out.set(key, M1.get(r.bar) || M2.get(r.bar) || new THREE.Matrix4());
       else if (r.role === 'top') { const to = (r.ref.type === 'f1' ? F1 : F2).get(r.ref.of); if (to) out.set(key, new THREE.Matrix4().makeTranslation(to.x - r.ref.pt.x, to.y - r.ref.pt.y, to.z - r.ref.pt.z)); }
     }
+    // the top of the lift (what rides on it moves like this): the highest far end
+    let best = null;
+    for (const [b, f] of F2) if (!best || b.f.y > best.from.y) best = { from: b.f, to: f };
+    if (!best) for (const [b, f] of F1) if (!best || b.f.y > best.from.y) best = { from: b.f, to: f };
+    out.carriage = best ? new THREE.Matrix4().makeTranslation(best.to.x - best.from.x, best.to.y - best.from.y, best.to.z - best.from.z) : new THREE.Matrix4();
     return out;
   }
   // how far a rig is moved from the pose drawn in the model: { deg, slide } (slide in metres, for elevators)
@@ -6153,6 +6239,7 @@ const RobotModels = (() => {
     if (pt.kind === 'lift') {
       const sp = liftSpec(pt), base = rig.pose === 'up' ? sp.angle : 0, deg = stateDeg - base;
       const hs = { down: (+sp.down || p.modelHeight || p.height || 14) * 0.0254 }; hs.top = Math.max((+sp.top || 0) * 0.0254, hs.down);
+      if (hs.top - hs.down < 0.005 && rig.modelHeights) { hs.down = rig.modelHeights.down; hs.top = rig.modelHeights.top; }
       const slide = (liftHeightFrac(sp, stateDeg) - liftHeightFrac(sp, base)) * (hs.top - hs.down);
       return { deg, slide };
     }
@@ -6174,6 +6261,10 @@ const RobotModels = (() => {
     for (const q of info.list) { const l = linkOf(p, q); if (rigKind(p, l) && !rigs.has(l)) rigs.set(l, buildRig(p, info, l)); }
     for (const [l, rg] of rigs) if (rg) for (const [key, r] of rg.roles) if (r.role !== 'still') plan.set(key, { act: 'move', link: l });
     for (const q of info.list) { if (plan.has(q.key)) continue; const l = linkOf(p, q); if (spinsOf(p, q, l)) plan.set(q.key, { act: 'spin', link: l }); }
+    // pieces mounted on a lift: cut out too, and carried by that lift's holder
+    const rideLifts = new Set();
+    for (const q of info.list) { const rd = ridesOf(p, q); if (!rd) continue; rideLifts.add(rd); const a = plan.get(q.key); if (a && a.act === 'move') continue; plan.set(q.key, Object.assign(a || { act: 'carried', link: linkOf(p, q) }, { ride: rd })); }
+    for (const id of rideLifts) if (!rigs.has('part:' + id)) rigs.set('part:' + id, buildRig(p, info, 'part:' + id));
     for (const q of info.list) {
       if (plan.has(q.key)) continue;
       const hub = q.rider && plan.get(q.rider);
@@ -6187,7 +6278,7 @@ const RobotModels = (() => {
       const acts = ps.map(q => plan.get(q.key));
       if (acts.every(a => !a)) return;
       // the whole mesh only lights up, all for the same part: light it up as one
-      if (acts.every(a => a && a.act === 'glow' && a.link === acts[0].link)) { mesh.material = mesh.material.clone(); live.push({ kind: 'glow', mats: [mesh.material], link: acts[0].link }); return; }
+      if (acts.every(a => a && a.act === 'glow' && !a.ride && a.link === acts[0].link)) { mesh.material = mesh.material.clone(); live.push({ kind: 'glow', mats: [mesh.material], link: acts[0].link }); return; }
       const g = mesh.geometry, keep = [];
       ps.forEach((q, i) => {
         if (!acts[i]) { keep.push(...q.tris); return; }
@@ -6197,12 +6288,18 @@ const RobotModels = (() => {
       mesh.geometry = subGeo(g, keep);
     });
     obj.updateMatrixWorld(true);
+    // one holder per lift for what rides on it; the 3D view sets its matrix to the lift's carriage every frame
+    const holders = new Map();
+    const holderFor = (id) => { if (!id) return obj; if (!holders.has(id)) { const h = new THREE.Group(); h.matrixAutoUpdate = false; obj.add(h); h.updateMatrixWorld(true); holders.set(id, h); live.push({ kind: 'ride', holder: h, link: 'part:' + id, rig: rigs.get('part:' + id) }); } return holders.get(id); };
     const pivots = new Map();
     for (const q of info.list) {
       const a = plan.get(q.key), m2 = cut.get(q.key); if (!a || !m2) continue;
+      if (a.ride && a.act !== 'spin' && a.act !== 'ride') { obj.updateMatrixWorld(true); holderFor(a.ride).attach(m2); }
       if (a.act === 'glow') { live.push({ kind: 'glow', mats: [m2.material], link: a.link }); continue; }
+      if (a.act === 'carried') { if (a.link && a.link !== 'none') live.push({ kind: 'glow', mats: [m2.material], link: a.link }); continue; }
       if (a.act !== 'spin') continue;
-      const pivot = new THREE.Group(); pivot.position.copy(obj.worldToLocal(q.center.clone())); obj.add(pivot); obj.updateMatrixWorld(true); pivot.attach(m2);
+      const host = holderFor(a.ride);
+      const pivot = new THREE.Group(); pivot.position.copy(obj.worldToLocal(q.center.clone())); host.add(pivot); obj.updateMatrixWorld(true); pivot.attach(m2);
       const lv = { kind: 'spin', pivot, axis: q.round, link: a.link, side: q.center.x < 0 ? 'L' : 'R', mats: [m2.material], diam: q.wheelDiam || (q.guess && q.guess.diam) || q.diam / 25.4 };
       live.push(lv); pivots.set(q.key, lv);
     }
@@ -6284,7 +6381,7 @@ const RobotModels = (() => {
   }
   async function remove(id) { cache.delete(id); try { await del(id); } catch (e) { } }
   async function copy(fromId, toId) { const b = await getBuf(fromId); if (b) await put(toId, b); }
-  return { add, remove, copy, load, key, object, topDown, preview, prepared, edgeHeights, cache, UNIT, UNIT_NAMES, guessUnits, pieces, linkOf, spinsOf, groupSuggest, sharedRenderer, meshesOf, rigKind, buildRig, rigPose, rigDelta, ROLE_NAMES, pivotOf };
+  return { add, remove, copy, load, key, object, topDown, preview, prepared, edgeHeights, cache, UNIT, UNIT_NAMES, guessUnits, pieces, linkOf, ridesOf, spinsOf, groupSuggest, sharedRenderer, meshesOf, rigKind, buildRig, rigPose, rigDelta, ROLE_NAMES, pivotOf };
 })();
 
 // ============================================================================
@@ -7725,7 +7822,8 @@ const RobotModels = (() => {
   const teethFromRatio = (r) => { const pairs = [[36, 48], [36, 60], [48, 36], [60, 36], [36, 72], [12, 36], [36, 84], [84, 36], [60, 48], [48, 60]]; for (const [a, b] of pairs) if (Math.abs(a / b - r) < 1e-3) return [a, b]; return r === 1 ? [36, 36] : [Math.round(36 * r), 36]; };
   let editId = null;
   let robotRendering = false;
-  function renderRobotModal() { if (robotRendering) return; robotRendering = true; try { renderRobotModal_(); } finally { robotRendering = false; } }
+  function renderRobotModal() {
+    { const cur = ROBOT_PRESETS.find(r => r.id === (editId || SIM.preset.id)); if (cur && cur.model && !cur.builtIn) fillLiftHeights(cur); } if (robotRendering) return; robotRendering = true; try { renderRobotModal_(); } finally { robotRendering = false; } }
   function renderRobotModal_() {
     editId = editId && ROBOT_PRESETS.some(p => p.id === editId) ? editId : SIM.preset.id;
     const cards = $('#robotCards'); cards.innerHTML = '';
@@ -7832,8 +7930,27 @@ const RobotModels = (() => {
     if (wheels.length >= 2 && !p.wheelDiamSet) { const d = wheels.map(q => q.guess.diam).sort((a, b) => b - a)[0]; p.wheelDiam = d; any = true; }
     return any;
   }
+  // A linear lift with no heights set: measure them from the model (carriage now = all the way down,
+  // top of the rails = all the way up), so the sprocket maths and the motion both work.
+  function fillLiftHeights(p) {
+    const info = p.model ? RobotModels.pieces(p) : null; if (!info) return false;
+    let any = false;
+    for (const pt of p.parts || []) {
+      if (pt.kind !== 'lift' || pt.type !== 'elevator' || (+pt.topHeight > (+pt.downHeight || 0) && +pt.topHeight > 0)) continue;
+      const rig = RobotModels.buildRig(p, info, 'part:' + pt.id); if (!rig || !rig.modelHeights) continue;
+      const r5 = (m) => Math.round(m / 0.0254 * 2) / 2;
+      if (!(+pt.downHeight > 0)) pt.downHeight = r5(rig.modelHeights.down);
+      pt.topHeight = Math.max(r5(rig.modelHeights.top), +pt.downHeight + 0.5); pt.heightsEstimated = !!rig.modelHeights.estimate;
+      if (!pt.drive) pt.drive = 'sprocket';
+      const t = linearLiftTurns(p, pt); if (t) pt.angle = Math.round(t);
+      any = true;
+    }
+    if (any) saveCustomRobots();
+    return any;
+  }
   function openPartsView(p) {
     const info = RobotModels.pieces(p); if (!info) return;
+    fillLiftHeights(p);
     stopPreview();
     p.modelTags = p.modelTags || { groups: {}, pieces: {} }; p.modelTags.groups = p.modelTags.groups || {}; p.modelTags.pieces = p.modelTags.pieces || {};
     const T = p.modelTags;
@@ -7959,6 +8076,7 @@ const RobotModels = (() => {
         ${!selGroup && cur === '' && eff.size === 1 && [...eff][0] ? `<div class="note">From its group: ${esc(linkLabel(p, [...eff][0]))}</div>` : ''}
         ${round.length ? `<label class="chk pvSpin"><input type="checkbox" id="pvSpin" ${spinning.length === round.length ? 'checked' : ''}> ${round.length === ps.length ? 'Spins' : `The ${round.length} round piece${round.length > 1 ? 's' : ''} spin`} with ${eff.size === 1 && [...eff][0] ? esc(linkLabel(p, [...eff][0])) : 'what it\'s tagged as'}</label>` : ''}
         ${wheel && [...eff].includes('drive') && Math.abs(wheel.guess.diam - p.wheelDiam) > 0.01 ? `<button class="btn" id="pvWheel">Set the drive wheels to ${wheel.guess.diam}" (now ${p.wheelDiam}")</button>` : ''}
+        ${rideSection(ps)}
         ${motorSection(ps, eff.size === 1 ? [...eff][0] : (ps.length ? RobotModels.linkOf(p, ps[0]) : ''))}
         ${rigSection(ps, eff.size === 1 ? [...eff][0] : '')}
         <div class="note pvFoot">${selGroup ? 'Tags on single pieces override the group.' : 'Shift-click to add pieces. Tag a whole group from the list.'}</div>`;
@@ -7967,6 +8085,12 @@ const RobotModels = (() => {
       if ($('#pvWheel')) $('#pvWheel').onclick = () => { p.wheelDiam = wheel.guess.diam; changed(); };
       wireMotorSection(ps, eff.size === 1 ? [...eff][0] : (ps.length ? RobotModels.linkOf(p, ps[0]) : ''));
       wireRigSection(ps, eff.size === 1 ? [...eff][0] : '');
+      if ($('#pvRide')) $('#pvRide').onchange = (e) => {
+        const v = e.target.value; T.groupRides = T.groupRides || {};
+        if (selGroup) { if (v) T.groupRides[selGroup] = v; else delete T.groupRides[selGroup]; for (const q of ps) if (T.pieces[q.key]) delete T.pieces[q.key].rides; }
+        else for (const q of ps) { T.pieces[q.key] = Object.assign(T.pieces[q.key] || {}, { rides: v }); if (!v) delete T.pieces[q.key].rides; if (!Object.keys(T.pieces[q.key]).length) delete T.pieces[q.key]; }
+        changed(); applyTry();
+      };
     }
     // ---- motors added in the Parts view: the model may not show them, but the robot has them
     function portsUsed() {
@@ -8065,21 +8189,35 @@ const RobotModels = (() => {
           const st = (rig.pose === 'up' && pt.kind === 'lift' ? full * (1 - tryVal) : full * tryVal);
           const dl = RobotModels.rigDelta(p, rig, st), mats = RobotModels.rigPose(rig, dl.deg, dl.slide);
           for (const [k, M] of mats) { const m = pieceMesh.get(k); if (m) m.matrix.copy(M).multiply(rest.get(k)); }
+          if (mats.carriage) for (const q of info.list) if (RobotModels.ridesOf(p, q) === pt.id && !mats.has(q.key)) { const m = pieceMesh.get(q.key); if (m) m.matrix.copy(mats.carriage).multiply(rest.get(q.key)); }
         }
       }
       dirty = true;
     }
+    // what a selection is mounted on: a lift carries it up with its carriage / top
+    function rideSection(ps) {
+      const lifts = (p.parts || []).filter(q => q.kind === 'lift'); if (!lifts.length || !ps.length) return '';
+      // a lift's own pieces don't ride on it
+      if (ps.every(q => { const l = RobotModels.linkOf(p, q); return /^part:/.test(l) && lifts.some(x => 'part:' + x.id === l); })) return '';
+      const cur = new Set(ps.map(q => selGroup ? ((T.groupRides || {})[selGroup] || '') : (((T.pieces[q.key] || {}).rides) || '')));
+      const eff = new Set(ps.map(q => RobotModels.ridesOf(p, q)));
+      const v = cur.size === 1 ? [...cur][0] : '__mixed';
+      return `<div class="pvMotors"><div class="pvLab">Mounted on</div>
+        <select id="pvRide">${v === '__mixed' ? '<option value="__mixed" selected>(different)</option>' : ''}<option value="" ${v === '' ? 'selected' : ''}>${!selGroup && eff.size === 1 && [...eff][0] ? 'Same as its group' : 'The robot (doesn\'t ride on a lift)'}</option>${lifts.map(l => `<option value="${l.id}" ${v === l.id ? 'selected' : ''}>Rides on ${esc(l.name || 'Lift')} (goes up with it)</option>`).join('')}</select>
+        <div class="note">For pieces mounted on a lift's carriage, like intake rollers on a cascade: they go up and down with it${ps.some(q => q.round) ? ', and rollers keep spinning' : ''}.</div></div>`;
+    }
     function rigSection(ps, link) {
       const kind = RobotModels.rigKind(p, link); if (!kind || !ps.length) return '';
+      void 0;
       const pt = (p.parts || []).find(q => q.id === link.slice(5)), pv = RobotModels.pivotOf(p, info, link), rig = RobotModels.buildRig(p, info, link);
       const roles = rig ? ps.map(q => (rig.roles.get(q.key) || {}).role).filter(Boolean) : [];
       const count = rig ? [...rig.roles.values()].filter(r => r.role !== 'still').length : 0;
       const roleCounts = {}; roles.forEach(r => roleCounts[r] = (roleCounts[r] || 0) + 1);
       const ownRoles = new Set(ps.map(q => (T.pieces[q.key] || {}).role || ''));
-      const roleOpts = pt.kind === 'lift' && liftSpec(pt).type !== 'elevator' ? ['still', 'bar1', ...(liftSpec(pt).type === 'dr4b' ? ['bar2'] : []), 'top', 'rigid'] : pt.kind === 'lift' ? ['still', 'slide'] : ['still'];
+      const roleOpts = pt.kind === 'lift' && liftSpec(pt).type !== 'elevator' ? ['still', 'bar1', ...(liftSpec(pt).type === 'dr4b' ? ['bar2'] : []), 'top', 'rigid'] : pt.kind === 'lift' ? ['still', 'slide', 'half'] : ['still'];
       const linear = pt.kind === 'lift' && liftSpec(pt).type === 'elevator';
       if (linear) return `<div class="pvMotors"><div class="pvLab">How ${esc(pt.name || 'it')} moves</div>
-        <div class="note">A linear lift: the carriage slides straight up. Upright rails and the chain stay where they are; sprockets turn. ${count} piece${count === 1 ? '' : 's'} slide.</div>
+        <div class="note">A linear lift: the carriage slides straight up. ${rig && rig.modelHeights && rig.modelHeights.stages > 1 ? `Cascade, ${rig.modelHeights.stages} stages${pt.stages ? '' : ' (found in the model)'}: the outermost upright rails stay, each pair further in is the next stage and rises its share of the way. ` : 'Upright rails and the chain stay where they are; '}Sprockets turn. ${count} piece${count === 1 ? '' : 's'} move.</div>
         ${pt.kind === 'lift' ? `<label class="pvLab">In the model, the lift is</label><select id="pvPose"><option value="down" ${(pv && pv.pose) !== 'up' ? 'selected' : ''}>all the way down</option><option value="up" ${(pv && pv.pose) === 'up' ? 'selected' : ''}>all the way up</option></select>` : ''}
         ${rig ? `<label class="pvLab">Try it</label><input type="range" id="pvTry" min="0" max="100" value="${Math.round((tryLink === link ? tryVal : 0) * 100)}">` : ''}
         ${rig && ps.length ? `<label class="pvLab">${ps.length > 1 ? 'These pieces' : 'This piece'}</label><select id="pvRole"><option value="" ${ownRoles.size === 1 && ownRoles.has('') ? 'selected' : ''}>Let the simulator decide</option>${roleOpts.map(r => `<option value="${r}" ${ownRoles.size === 1 && ownRoles.has(r) ? 'selected' : ''}>${RobotModels.ROLE_NAMES[r]}</option>`).join('')}</select>` : ''}
@@ -8162,7 +8300,7 @@ const RobotModels = (() => {
         p.model = { file: r.file, bytes: r.bytes, units: r.units, yaw: 0, zUp: false };
         if (/^My Robot( copy)*$/.test(p.name)) p.name = f.name.replace(/\.glb$/i, '').replace(/[_-]+/g, ' ').slice(0, 40);
         delete p.modelTags; await modelChanged(p);
-        if (autoTagModel(p)) log('info', `Read the model: ${modelTagSummary(p)} Open Robot → Edit robots → Parts view to check or change what it found.`);
+        if (autoTagModel(p)) { fillLiftHeights(p); log('info', `Read the model: ${modelTagSummary(p)} Open Robot → Edit robots → Parts view to check or change what it found.`); }
         log('info', `Robot model "${r.file}" added: units look like ${RobotModels.UNIT_NAMES[r.units]}. Check the size and that the arrow points at the front.`);
         await modelChanged(p);
       } catch (err) {
@@ -8211,17 +8349,18 @@ const RobotModels = (() => {
         const sp = liftSpec(pt);
         body += `<div class="rrow sub"><label>Kind of lift</label><select ${a('type')} ${ro}>${opt(sp.type, Object.entries(LIFT_TYPES))}</select></div>
           <div class="rrow sub"><label>Gears (motor → lift teeth)</label><span class="pair"><input type="number" ${a('motorTeeth')} value="${pt.motorTeeth || 12}" step="12" min="12" max="84" ${ro}> → <input type="number" ${a('liftTeeth')} value="${pt.liftTeeth || 60}" step="12" min="12" max="84" ${ro}></span></div>
-          ${sp.type === 'elevator' ? `<div class="rrow sub"><label>Driven by</label><select ${a('drive')} ${ro}>${opt(pt.drive || 'sprocket', [['sprocket', 'A sprocket pulling a chain'], ['turns', 'I know how far the output turns']])}</select></div>
+          ${sp.type === 'elevator' ? `<div class="rrow sub"><label>Stages</label><select ${a('stages')} ${ro}>${opt(pt.stages || '', [...(p.model ? [['', 'Find them in the model']] : []), [1, '1: a carriage on rails'], [2, '2: cascade'], [3, '3: cascade'], [4, '4: cascade'], [5, '5: cascade']])}</select></div>
+            <div class="rrow sub"><label>Driven by</label><select ${a('drive')} ${ro}>${opt(pt.drive || 'sprocket', [['sprocket', 'A sprocket pulling a chain'], ['turns', 'I know how far the output turns']])}</select></div>
             ${(pt.drive || 'sprocket') === 'sprocket' ? `<div class="rrow sub"><label>Sprocket teeth</label><select ${a('sprocket')} ${ro}>${opt(pt.sprocket || 12, [6, 12, 18, 24, 30].map(t => [t, t + ' teeth']))}</select></div>
               <div class="rrow sub"><label>Chain</label><select ${a('chain')} ${ro}>${opt(pt.chain || 'hs', [['hs', 'High Strength (140 links = 54")'], ['other', 'Other (type its pitch)']])}</select></div>
               ${pt.chain === 'other' ? `<div class="rrow sub"><label>Chain pitch (in per link)</label><input type="number" ${a('pitch')} value="${pt.pitch || ''}" step="0.005" min="0.05" max="1" ${ro}></div>` : ''}` : ''}` : ''}
           ${sp.type === 'elevator' && (pt.drive || 'sprocket') === 'sprocket' ? '' : `<div class="rrow sub"><label>${sp.type === 'elevator' ? 'Output turns (°, bottom to top)' : 'Bars swing up (°, bottom to top)'}</label><input type="number" ${a('angle')} value="${sp.angle}" step="5" min="5" max="3600" ${ro}></div>`}
           ${sp.type === 'elevator' ? '' : `<div class="rrow sub"><label>Bars start at (° from level, − = below)</label><input type="number" ${a('start')} value="${sp.start}" step="5" min="-90" max="90" ${ro}></div>`}
           <div class="rrow sub"><label>Height when all the way down (in)</label><input type="number" ${a('downHeight')} value="${pt.downHeight || ''}" placeholder="${p.modelHeight || p.height || 14}" step="0.5" min="0" max="60" ${ro}></div>
-          <div class="rrow sub"><label>Height when all the way up (in)</label><input type="number" ${a('topHeight')} value="${pt.topHeight || ''}" placeholder="${p.height || 14}" step="0.5" min="0" max="60" ${ro}></div>
+          <div class="rrow sub"><label>Height when all the way up (in)</label><input type="number" ${a('topHeight')} value="${pt.topHeight || ''}" placeholder="higher than down, e.g. ${Math.round((+pt.downHeight || p.modelHeight || p.height || 14) + 10)}" step="0.5" min="0" max="60" ${ro}></div>
           <div class="rrow sub"><label>Where on the robot</label><select ${a('side')} ${ro}>${opt(pt.side || 'inside', [['inside', 'Inside the frame'], ...SIDES.map(([v, l]) => [v, l + ' edge (can touch a Toggle)'])])}</select></div>
           ${pt.side && pt.side !== 'inside' ? `<div class="rrow sub"><label>Lift width (in)</label><input type="number" ${a('width')} value="${pt.width || 6}" step="0.5" min="1" max="18" ${ro}></div>` : ''}
-          <div class="note sub">${sp.type === 'dr4b' ? 'Two four-bars stacked, the top one turning the other way: it rises straight up, quickest when the bars are level. ' : sp.type === 'fourbar' ? 'It rises quickest when the bars are level and slows near the top and bottom. ' : (pt.drive || 'sprocket') === 'sprocket' ? (linearLiftTurns(p, pt) ? `Each sprocket turn pulls the chain ${((+pt.sprocket || 12) * (pt.chain === 'other' ? +pt.pitch || 0 : CHAIN_PITCH.hs)).toFixed(2)}", so it takes ${(linearLiftTurns(p, pt) / 360).toFixed(2)} turns from the bottom to the top. ` : 'Set the heights all the way down and up. ') : 'It rises the same amount for every degree. '}The motors turn ${(sp.ratio * sp.angle).toFixed(0)}° from the bottom to the top. The lift stops at both ends; with Realistic physics a coasting lift slowly sinks (use hold).</div>`;
+          <div class="note sub">${sp.type === 'dr4b' ? 'Two four-bars stacked, the top one turning the other way: it rises straight up, quickest when the bars are level. ' : sp.type === 'fourbar' ? 'It rises quickest when the bars are level and slows near the top and bottom. ' : (pt.drive || 'sprocket') === 'sprocket' ? (linearLiftTurns(p, pt) ? `Each sprocket turn pulls the chain ${((+pt.sprocket || 12) * (pt.chain === 'other' ? +pt.pitch || 0 : CHAIN_PITCH.hs)).toFixed(2)}", so it takes ${(linearLiftTurns(p, pt) / 360).toFixed(2)} turns from the bottom to the top. ` : 'Set the heights all the way down and up. ') : 'It rises the same amount for every degree. '}${sp.type === 'elevator' && (+pt.stages || 1) > 1 ? `Cascade: the carriage goes the full height; ${+pt.stages === 2 ? 'the middle stage goes half as far' : 'each stage in between goes its share of the way'}. ` : ''}${sp.type === 'elevator' && pt.heightsEstimated ? 'The height all the way up is an estimate from the model (the stages are nested, so it can\'t show how far they reach): type the real one if you know it. ' : ''}The motors turn ${(sp.ratio * sp.angle).toFixed(0)}° from the bottom to the top. The lift stops at both ends; with Realistic physics a coasting lift slowly sinks (use hold).</div>`;
       }
       if (pt.kind === 'arm') {
         const how = armHow(pt), ap = armPortOf(pt);
@@ -8269,6 +8408,9 @@ const RobotModels = (() => {
     for (const a of armsOf(p)) { const ap = armPortOf(a); if (ap) note((/^\d+$/.test(ap) ? 'P' : 'A') + ap, a.name || 'Arm'); }
     for (const [k, list] of Object.entries(usedBy)) if (list.length > 1) warns.push(`${k[0] === 'P' ? 'PORT' + k.slice(1) : '3-wire ' + k.slice(1)} is used by ${list.join(' and ')}.`);
     if ((W.left || W.right) && !hasDriveWiring(p)) warns.push('Fill in both left and right drive ports (or neither).');
+    for (const pt of parts) if (pt.kind === 'lift') { const dn = +pt.downHeight || p.modelHeight || p.height || 14, up = +pt.topHeight || 0;
+      if (!up) warns.push(`${esc(pt.name || 'Lift')}: set its height all the way up${pt.type === 'elevator' ? ' (a linear lift needs it to know how far to rise)' : ''}.`);
+      else if (up <= dn) warns.push(`${esc(pt.name || 'Lift')}: the height all the way up (${up}") has to be more than all the way down (${dn}").`); }
     if (p.length > 18 || p.width > 18) warns.push('Starting size is over the 18" limit (SG1).');
     if (p.trackWidth > p.width) warns.push('Track width is wider than the robot.');
     $('#robotForm').innerHTML = `<div class="rform">
@@ -8371,7 +8513,8 @@ const RobotModels = (() => {
       if (el.type === 'number' && v !== '') { v = parseFloat(v); if (!isFinite(v)) return; }
       pt[k] = v;
       if (k === 'sensor') { pt.port = ''; pt.on = ''; }
-      if (pt.kind === 'lift' && pt.type === 'elevator') { if (!pt.drive) pt.drive = 'sprocket'; const t = linearLiftTurns(p, pt); if (t) pt.angle = Math.round(t); }
+      if (k === 'topHeight' || k === 'downHeight') pt.heightsEstimated = false;
+      if (pt.kind === 'lift' && pt.type === 'elevator') { if (!pt.drive) pt.drive = 'sprocket'; fillLiftHeights(p); const t = linearLiftTurns(p, pt); if (t) pt.angle = Math.round(t); }
       if (k === 'how') { const ap = armPortOf(pt); if (v === 'passive' || (v === 'piston') !== /^[A-H]$/.test(ap)) pt.port = ''; if (v === 'wheel') { pt.reach = pt.reach > 2 ? 1 : pt.reach; pt.width = pt.width > 2 ? 1 : pt.width; } }
       changed();
     }));
