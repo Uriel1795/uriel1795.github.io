@@ -750,7 +750,7 @@ const Compiler = (() => {
   const NAMESPACES = new Set(['vex', 'pros', 'std', 'v5', 'this_thread', 'c', 'okapi', 'chrono', 'adi']);
   const PRIM_TYPES = new Set(['int', 'double', 'float', 'bool', 'char', 'long', 'short', 'void', 'auto',
     'size_t', 'uint8_t', 'uint16_t', 'uint32_t', 'uint64_t', 'int8_t', 'int16_t', 'int32_t', 'int64_t', 'intptr_t', 'uintptr_t',
-    'string', 'unsigned', 'signed', 'vector']);
+    'string', 'unsigned', 'signed', 'vector', 'va_list', 'V5_ControllerStatus']);
   const INT_TYPES = new Set(['int', 'long', 'short', 'size_t', 'intptr_t', 'uintptr_t', 'uint8_t', 'uint16_t', 'uint32_t', 'uint64_t',
     'int8_t', 'int16_t', 'int32_t', 'int64_t', 'unsigned', 'signed']);
   const QUALIFIERS = new Set(['const', 'static', 'volatile', 'inline', 'constexpr', 'register', 'mutable', 'extern']);
@@ -844,12 +844,13 @@ const Compiler = (() => {
   // (or a `void motion::drive() {...}` body), or after `using namespace motion;`.
   const NS_SEP = '$';
   function scanNamespaces(files) {
-    const members = new Set(), names = new Set(), types = new Set();
+    const members = new Set(), names = new Set(), types = new Set(), enums = new Set();
     const per = files.map(f => normalize(tokenize(f.content, f.name, [])));
     for (const toks of per) {
-      const stack = []; let depth = 0;
+      const stack = []; let depth = 0, pdepth = 0;
       for (let i = 0; i < toks.length; i++) {
         const t = toks[i];
+        if (t.t === 'op' && t.v === '(') pdepth++; else if (t.t === 'op' && t.v === ')') pdepth = Math.max(0, pdepth - 1);
         if (t.t === 'id' && t.v === 'namespace' && toks[i + 1].t === 'id' && toks[i + 2].v === '{') { stack.push({ name: toks[i + 1].v, depth: depth + 1 }); names.add(toks[i + 1].v); depth++; i += 2; continue; }
         if (t.t === 'id' && t.v === 'namespace' && toks[i + 1].v === '{') { stack.push({ name: null, depth: depth + 1 }); depth++; i++; continue; }
         if (t.v === '{' && t.t === 'op') { depth++; continue; }
@@ -859,12 +860,17 @@ const Compiler = (() => {
         // skip enums, structs and classes inside the namespace (their names stay global)
         if (t.t === 'id' && (t.v === 'enum' || t.v === 'struct' || t.v === 'class' || t.v === 'union')) {
           let j = i; while (toks[j].v !== '{' && toks[j].v !== ';' && toks[j].t !== 'eof') j++;
-          for (let k = i + 1; k < j; k++) if (toks[k].t === 'id' && !['class', 'struct', 'final'].includes(toks[k].v)) { types.add(toks[k].v); break; }
+          for (let k = i + 1; k < j; k++) if (toks[k].t === 'id' && !['class', 'struct', 'final'].includes(toks[k].v)) {
+            if ((t.v === 'struct' || t.v === 'class') && toks[j].v === '{') members.add(path.join(NS_SEP) + NS_SEP + toks[k].v);   // definitions only, not `class X;`
+            else if (t.v !== 'struct' && t.v !== 'class') types.add(toks[k].v);
+            break;
+          }
+          if (t.v === 'enum' && toks[j].v === '{') { const e = matchIdx(toks, j); for (let k = j + 1; k < e; k++) if (toks[k].t === 'id' && (toks[k - 1].v === '{' || toks[k - 1].v === ',')) enums.add(toks[k].v); }
           if (toks[j].v === '{') { const e = matchIdx(toks, j); i = e < 0 ? j : e; }
           else i = j;
           continue;
         }
-        if (t.t !== 'id' || KEYWORDS.has(t.v) || PRIM_TYPES.has(t.v) || QUALIFIERS.has(t.v)) continue;
+        if (t.t !== 'id' || KEYWORDS.has(t.v) || PRIM_TYPES.has(t.v) || QUALIFIERS.has(t.v) || pdepth > 0) continue;   // not parameters
         const prev = toks[i - 1], nx = toks[i + 1];
         const typeBefore = prev && ((prev.t === 'id' && !['return', 'namespace', 'using', 'new', 'delete', 'case', 'goto'].includes(prev.v)) || prev.v === '*' || prev.v === '&' || prev.v === '>');
         if (typeBefore && nx && ['(', '=', ';', '[', ','].includes(nx.v)) members.add(path.join(NS_SEP) + NS_SEP + t.v);
@@ -880,7 +886,7 @@ const Compiler = (() => {
         }
       }
     }
-    return { members, names, types };
+    return { members, names, types, enums };
   }
   function rewriteNamespaces(toks, NS) {
     if (!NS || !NS.names.size) return toks;
@@ -930,10 +936,10 @@ const Compiler = (() => {
           } }
           if (i === j) continue;
           // motion::Point -> Point (struct, class and enum names stay global)
-          if (toks[i + 2] && NS.types.has(toks[i + 2].v)) { let k = i; while (toks[k + 1].v === '.' && toks[k + 2] && NS.names.has(toks[k].v)) k += 2; out.push(Object.assign({}, toks[k], { pre: t.pre })); i = k; continue; }
+          if (toks[i + 2] && (NS.types.has(toks[i + 2].v) || NS.enums.has(toks[i + 2].v))) { let k = i; while (toks[k + 1].v === '.' && toks[k + 2] && NS.names.has(toks[k].v)) k += 2; out.push(Object.assign({}, toks[k], { pre: t.pre })); i = k; continue; }
         }
         const path = curPath(), r = (path.length || usings.length) ? resolve(t.v, path) : null;
-        if (r) { out.push(Object.assign({}, t, { v: r })); continue; }
+        if (r) { out.push(Object.assign({}, t, { v: r, orig: t.v })); continue; }
       }
       out.push(t);
     }
@@ -967,6 +973,57 @@ const Compiler = (() => {
     return best;
   }
 
+
+  // ------------------------------------------------------------ function-like macros
+  // #define NAME(a, b, ...) body  is pasted in place, like the real preprocessor, so macros that hold
+  // statements (if ..., do { } while (0)) work. Line breaks inside a call stay where they were.
+  const MACRO_SKIP = new Set(['waitUntil', 'repeat']);
+  const macroOf = (t) => { const m = /^#\s*define\s+([A-Za-z_]\w*)\(([^)]*)\)\s*([\s\S]*)$/.exec(t.v); return m && !MACRO_SKIP.has(m[1]) ? { name: m[1], params: m[2].split(',').map(x => x.trim()).filter(Boolean), body: m[3] } : null; };
+  function collectMacros(files) {   // macros from headers, available in every file that includes them
+    const macros = {};
+    for (const f of files) if (/\.h(pp)?$/i.test(f.name)) for (const t of tokenize(f.content, f.name, [])) {
+      if (t.t !== 'pp') continue;
+      const m = /^#\s*define\s+([A-Za-z_]\w*)\(([^)]*)\)\s*([\s\S]*)$/.exec(t.v);
+      if (m && !MACRO_SKIP.has(m[1])) macros[m[1]] = { params: m[2].split(',').map(x => x.trim()).filter(Boolean), body: m[3] };
+      const u = /^#\s*undef\s+([A-Za-z_]\w*)/.exec(t.v); if (u) delete macros[u[1]];
+    }
+    return macros;
+  }
+  function expandMacros(toks, macros0, file, depth = 0) {
+    if (depth > 8) return toks;
+    const macros = depth ? macros0 : Object.assign({}, macros0 || {});
+    const out = [];
+    for (let i = 0; i < toks.length; i++) {
+      if (toks[i].t === 'pp') {   // this file's own #define / #undef, in order
+        const d = macroOf(toks[i]); if (d) macros[d.name] = d;
+        const u = /^#\s*undef\s+([A-Za-z_]\w*)/.exec(toks[i].v); if (u) delete macros[u[1]];
+        out.push(toks[i]); continue;
+      }
+      const t = toks[i], m = t.t === 'id' && Object.prototype.hasOwnProperty.call(macros, t.v) ? macros[t.v] : null;
+      if (!m || !toks[i + 1] || toks[i + 1].v !== '(' || (out.length && out[out.length - 1].v === '.')) { out.push(t); continue; }
+      const close = matchIdx(toks, i + 1); if (close < 0) { out.push(t); continue; }
+      const args = splitParams(toks.slice(i + 2, close));
+      const va = m.params[m.params.length - 1] === '...';
+      const named = va ? m.params.slice(0, -1) : m.params;
+      const map = {}; named.forEach((p, k) => { map[p] = args[k] || []; });
+      if (va) { const rest = []; args.slice(named.length).forEach((a, k) => { if (k) rest.push({ t: 'op', v: ',', pre: ' ' }); rest.push(...a); }); map.__VA_ARGS__ = rest; }
+      const body = tokenize('0 ' + m.body, file, []).slice(1).filter(x => x.t !== 'eof');   // (the 0 keeps a leading # from reading as a directive)
+      const exp = [];
+      for (let k = 0; k < body.length; k++) {
+        const b = body[k];
+        if (b.v === '#' && body[k + 1] && map[body[k + 1].v]) { exp.push({ t: 'str', v: JSON.stringify(map[body[k + 1].v].map(x => x.v).join(' ')), pre: ' ' }); k++; continue; }
+        if (b.v === '##' || (b.v === '#' && body[k + 1] && body[k + 1].v === '#')) { if (b.v === '#') k++; const nx = body[k + 1]; const val = nx && map[nx.v] ? map[nx.v].map(x => x.v).join('') : nx ? nx.v : ''; if (exp.length) exp[exp.length - 1] = Object.assign({}, exp[exp.length - 1], { v: exp[exp.length - 1].v + val }); k++; continue; }
+        if (b.t === 'id' && map[b.v]) { map[b.v].forEach((a, n) => exp.push(Object.assign({}, a, { pre: n ? (a.pre.replace(/\n/g, ' ') || '') : ' ', line: t.line, col: t.col }))); continue; }
+        exp.push(Object.assign({}, b, { pre: ' ', line: t.line, col: t.col, file }));
+      }
+      if (exp.length) exp[0].pre = t.pre;
+      let nl = ''; for (let k = i + 1; k <= close; k++) nl += toks[k].pre.replace(/[^\n]/g, '');
+      out.push(...expandMacros(exp, macros, file, depth + 1));
+      if (nl && toks[close + 1]) toks[close + 1] = Object.assign({}, toks[close + 1], { pre: nl + toks[close + 1].pre });
+      i = close;
+    }
+    return out;
+  }
   // ------------------------------------------------------------ structs & classes
   // A class becomes a JavaScript class with no body, plus one hoisted function per method version
   // (Cls$name, Cls$name$o2 for overloads, Cls$__ctor for constructors, Cls$__init for the field
@@ -1040,6 +1097,7 @@ const Compiler = (() => {
       let k = j, paren = -1, body = -1, eq = -1;
       while (k < rb) {
         const v = toks[k].v, op = toks[k].t === 'op';
+        if (toks[k - 1] && toks[k - 1].v === 'operator') { k += (op && (v === '(' || v === '[')) ? 2 : 1; continue; }   // operator=  operator()  operator[]
         if (op && v === '(') { if (paren < 0 && eq < 0) paren = k; k = matchIdx(toks, k) + 1; continue; }
         if (op && v === '[') { k = matchIdx(toks, k) + 1; continue; }
         if (op && v === '{') {
@@ -1053,12 +1111,19 @@ const Compiler = (() => {
       }
       const e = (body >= 0 && toks[k + 1] && toks[k + 1].v === ';' && k + 1 < rb) ? k + 1 : Math.min(k, rb - 1);
       if (tmpl) { ms.push({ kind: 'template', s, e }); j = e + 1; continue; }
+      if (paren >= 0 && toks[paren + 1].v === '*' && (eq < 0 || eq > paren)) {   // function pointer member: bool (*ok)();
+        let n = paren + 2; while (toks[n].t === 'id' && ['const', 'volatile'].includes(toks[n].v)) n++;
+        const pe2 = matchIdx(toks, paren), hasInit = eq > paren;
+        ms.push({ kind: 'field', fnptr: true, s, e, isStatic: toks.slice(s, paren).some(x => x.v === 'static'), typeEnd: s, tname: 'fnptr', elem: null, eq: hasInit ? eq : -1,
+          decls: [{ nameIdx: n, name: toks[n].orig || toks[n].v, ptr: [paren + 1], restS: pe2 + 1, restE: e, hasInit }] });
+        j = e + 1; continue;
+      }
       if (paren >= 0 && (eq < 0 || eq > paren)) {
-        const nameIdx = paren - 1, nm = toks[nameIdx];
+        const nameIdx = paren - 1, nm = Object.assign({}, toks[nameIdx], { v: toks[nameIdx].orig || toks[nameIdx].v });
         const pre = toks.slice(s, nameIdx);
         const isDtor = toks[nameIdx - 1] && toks[nameIdx - 1].v === '~';
         const isOp = toks.slice(s, paren).some(x => x.v === 'operator');
-        const isCtor = !isDtor && !isOp && nm.v === cname && pre.every(x => DROP_WORDS.has(x.v) || x.v === 'constexpr');
+        const isCtor = !isDtor && !isOp && (toks[nameIdx].v === cname || nm.v === cname) && pre.every(x => DROP_WORDS.has(x.v) || x.v === 'constexpr');
         const pe = matchIdx(toks, paren);
         let q = pe + 1; while (q < e && toks[q].t === 'id' && FN_QUALS.has(toks[q].v) || (q < e && FN_QUALS.has(toks[q].v) && toks[q].t === 'op')) q++;
         const colon = isCtor && toks[q].v === ':' ? q : -1;
@@ -1079,7 +1144,7 @@ const Compiler = (() => {
         const decls = []; let cur = q, d = 0;
         const flush = (a, b) => {
           let n = a; const ptr = []; while (n < b && (toks[n].v === '*' || toks[n].v === '&' || toks[n].v === '&&' || toks[n].v === 'const')) { ptr.push(n); n++; }
-          if (n < b && toks[n].t === 'id') decls.push({ nameIdx: n, name: toks[n].v, ptr, restS: n + 1, restE: b, hasInit: n + 1 < b && (toks[n + 1].v === '=' || toks[n + 1].v === '{') });
+          if (n < b && toks[n].t === 'id') decls.push({ nameIdx: n, name: toks[n].orig || toks[n].v, ptr, restS: n + 1, restE: b, hasInit: n + 1 < b && (toks[n + 1].v === '=' || toks[n + 1].v === '{') });
         };
         for (let n = q; n < e; n++) {
           const v = toks[n].v;
@@ -1094,10 +1159,19 @@ const Compiler = (() => {
     return ms;
   }
   // classes in every file: name -> {base, fields, methods, ctors, enumerators}
-  function scanClasses(files, ns) {
+  function fileRename(toks, map) {
+    if (!map) return toks;
+    for (const t of toks) {
+      if (t.t !== 'id') continue;
+      const last = t.v.slice(t.v.lastIndexOf('$') + 1);   // Knob, or tuner$Knob inside a namespace
+      if (map[t.v]) t.v = map[t.v]; else if (last !== t.v && map[last]) t.v = t.v + map[last].slice(last.length);
+    }
+    return toks;
+  }
+  function scanClasses(files, ns, renames) {
     const classes = {};
     for (const f of files) {
-      const toks = rewriteNamespaces(normalize(tokenize(f.content, f.name, [])), ns);
+      const toks = fileRename(rewriteNamespaces(normalize(tokenize(f.content, f.name, [])), ns), renames && renames[f.name]);
       for (let i = 0; i < toks.length; i++) {
         const t = toks[i];
         if (!(t.t === 'id' && (t.v === 'struct' || t.v === 'class' || t.v === 'typedef'))) continue;
@@ -1106,7 +1180,7 @@ const Compiler = (() => {
         const h = classHead(toks, i); if (!h) continue;
         const info = classes[h.name] = { name: h.name, kw: h.kw, base: h.bases[0] || null, bases: h.bases, fields: [], methods: {}, ctors: [], enumerators: new Set(), file: f.name, line: t.line };
         for (const m of parseMembers(toks, h.lb, h.rb, h.name)) {
-          if (m.kind === 'field') for (const d of m.decls) info.fields.push({ name: d.name, type: m.tname, elem: m.elem, ptr: d.ptr.some(k => toks[k].v !== 'const'), isStatic: m.isStatic, isInt: INT_TYPES.has(m.tname) });
+          if (m.kind === 'field') for (const d of m.decls) info.fields.push({ name: d.name, type: m.tname, elem: m.elem, ptr: !!m.fnptr || d.ptr.some(k => toks[k].v !== 'const'), isStatic: m.isStatic, isInt: INT_TYPES.has(m.tname) });
           else if (m.kind === 'enum') { const ob = toks.slice(m.s, m.e + 1).findIndex(x => x.v === '{'); if (ob >= 0) { let k = m.s + ob + 1; while (k <= m.e && toks[k].v !== '}') { if (toks[k].t === 'id' && (toks[k - 1].v === '{' || toks[k - 1].v === ',')) info.enumerators.add(toks[k].v); k++; } } }
           else if (m.kind === 'func' && !m.isDtor && !m.isOp && !m.friend && !m.defaulted) {
             const v = { sig: paramSig(m.params), min: paramMin(m.params), max: m.params.length, isStatic: m.isStatic, params: m.params, line: toks[m.nameIdx].line, pure: m.pure, file: f.name, col: toks[m.nameIdx].col };
@@ -1125,7 +1199,7 @@ const Compiler = (() => {
   // api: { classes: {name: [members]}, globals: Set<string>, sync: Set<string> }
   function transpileFile(file, src, api, ctx) {
     const diags = ctx.diags;
-    let toks = rewriteNamespaces(normalize(tokenize(src, file, diags)), ctx.ns);
+    let toks = fileRename(rewriteNamespaces(normalize(expandMacros(tokenize(src, file, diags), ctx.macros, file)), ctx.ns), ctx.renames[file]);
     const classes = api.classes;
     const isClass = (v) => Object.prototype.hasOwnProperty.call(classes, v) || ctx.userTypes.has(v);
     const userClass = (v) => !!v && Object.prototype.hasOwnProperty.call(ctx.classes, v);
@@ -1179,6 +1253,10 @@ const Compiler = (() => {
         name = v; isInt = INT_TYPES.has(v); j++;
         while (toks[j].t === 'id' && (PRIM_TYPES.has(toks[j].v) && toks[j].v !== 'vector')) { if (INT_TYPES.has(toks[j].v)) isInt = true; if (toks[j].v === 'double' || toks[j].v === 'float') isInt = false; j++; }
         if (v === 'vector' || v === 'string') isInt = false;
+      } else if (ctx.aliases[v] && !(ctx.aliases[v].cls && isClass(ctx.aliases[v].cls))) {   // using X = ...; typedef ... X;
+        name = ctx.aliases[v].fn ? 'fnptr' : v; isInt = !!ctx.aliases[v].int; j++;
+      } else if (ctx.aliases[v] && ctx.aliases[v].cls) {
+        name = ctx.aliases[v].cls; cls = true; j++;
       } else if (isClass(v)) {
         const enumAt = (e) => { j = e; while (toks[j].t === 'id' && toks[j].v === 'const') j++; return { end: j, name, isClass: false, isInt: true, isConst, isEnum: true }; };
         if (ctx.enumTypes.has(v) && !userClass(v)) { name = v; return enumAt(j + 1); }
@@ -1223,7 +1301,7 @@ const Compiler = (() => {
             while (toks[a].v === '.' && toks[a + 1].t === 'id') a += 2;   // std::vector style names
             if (toks[a].v !== '(' && toks[a].v !== '{') { err(nm, `expected '(' after '${nm.v}' in the constructor's initializer list`); break; }
             const close = matchIdx(toks, a);
-            items.push({ tok: nm, name: toks[a - 1].v, args: toks.slice(a + 1, close) });
+            items.push({ tok: nm, name: toks[a - 1].orig || toks[a - 1].v, args: toks.slice(a + 1, close) });
             k = close + 1; if (toks[k] && toks[k].v === ',') k++;
           }
           o.push(NL(colon, bodyIdx - 1));
@@ -1259,6 +1337,10 @@ const Compiler = (() => {
         const typeToks = toks.slice(m.s, m.typeEnd).filter(x => !['static', 'mutable', 'inline', 'constexpr'].includes(x.v)).map(CL);
         for (const d of m.decls) {
           const ptrToks = d.ptr.map(k => CL(toks[k])), rest = range(d.restS, d.restE - 1), isPtr = d.ptr.some(k => toks[k].v !== 'const');
+          if (m.fnptr) {   // function pointer member: this.name = the function (or nullptr)
+            const val = d.hasInit ? range(m.eq + 1, m.e - 1) : [S('nullptr', ref)];
+            (m.isStatic ? statics : init).push(...TS(m.isStatic ? `${cname} . ${d.name} =` : `this . ${d.name} =`, ref), ...val, S(';', ref)); continue;
+          }
           if (m.isStatic) { statics.push(S('{', ref), ...typeToks, ...ptrToks, S('__m_' + d.name, ref), ...rest, ...TS(`; ${cname} . ${d.name} = __m_${d.name} ; }`, ref)); continue; }
           init.push(...TS(`if ( ! __s . includes (`, ref), S(JSON.stringify(d.name), ref), ...TS(') ) {', ref));
           if (isPtr && !d.hasInit) init.push(...TS(`this . ${d.name} = nullptr ;`, ref));
@@ -1268,6 +1350,7 @@ const Compiler = (() => {
       }
       function lowerMethod(m, cname) {
         const o = [];
+        if (m.defaulted || m.isDtor) return [NL(m.s, m.e)];
         if (m.isOp) { err(toks[m.nameIdx], 'operator overloading isn\'t supported in the simulator yet — write a named method instead (for example add() instead of operator+)'); return [NL(m.s, m.e)]; }
         if (m.isDtor || m.pure || m.defaulted || m.friend || m.body < 0) return [NL(m.s, m.e)];
         const nameTok = toks[m.nameIdx];
@@ -1281,7 +1364,7 @@ const Compiler = (() => {
           return o;
         }
         for (let k = m.s; k < m.nameIdx; k++) o.push(DROP_WORDS.has(toks[k].v) ? NL(k, k) : toks[k]);
-        o.push(S(cname, nameTok), S('.', nameTok), Object.assign({}, nameTok, { pre: nameTok.pre.replace(/[^\n]/g, '') || ' ' }));
+        o.push(S(cname, nameTok), S('.', nameTok), Object.assign({}, nameTok, { v: nameTok.orig || nameTok.v, pre: nameTok.pre.replace(/[^\n]/g, '') || ' ' }));
         for (let k = m.nameIdx + 1; k <= m.pe; k++) o.push(toks[k]);
         if (m.body - 1 > m.pe) o.push(NL(m.pe + 1, m.body - 1));
         for (let k = m.body; k <= m.e; k++) o.push(toks[k]);
@@ -1385,8 +1468,10 @@ const Compiler = (() => {
     let forNames = [], noTraceNext = false, curFn = null;
     const traceGlobals = ctx.traceGlobals || (ctx.traceGlobals = []);
     const bpush = (k, names) => { braceStack.push(k); scopes.push(k === 'func' || k === 'block' ? (names || []) : null); };
-    let curClass = null, methodLocals = new Set(), curFnRet = null, assignWrap = null;
-    const bpop = () => { scopes.pop(); const k = braceStack.pop(); if (k === 'func') { curFn = null; curClass = null; methodLocals = new Set(); curFnRet = null; } return k; };
+    let curClass = null, methodLocals = new Set(), curFnRet = null, assignWrap = null, typeSnap = null;
+    // variable types (for copies and member checks) belong to the function they're declared in
+    const snapTypes = () => ({ vt: Object.assign({}, ctx.varTypes), pv: new Set(ctx.ptrVars), ve: Object.assign({}, ctx.vecElem) });
+    const bpop = () => { scopes.pop(); const k = braceStack.pop(); if (k === 'func') { curFn = null; curClass = null; methodLocals = new Set(); curFnRet = null; if (typeSnap) { ctx.varTypes = typeSnap.vt; ctx.ptrVars = typeSnap.pv; ctx.vecElem = typeSnap.ve; typeSnap = null; } } return k; };
     const chainType = (k) => {   // type of the expression ending at the id toks[k] (a, a.b, this->a.b)
       let s = k; while (toks[s - 1] && toks[s - 1].v === '.' && toks[s - 2] && toks[s - 2].t === 'id') s -= 2;
       let f = null, cls = null;
@@ -1406,10 +1491,12 @@ const Compiler = (() => {
     let cout = null; // {parenDepth}
     let pendingCase = false;
     let forInitParen = -1; // paren depth of current for(...) header
-    const funcDepth = () => braceStack.filter(b => b === 'func').length;
+    const funcDepth = () => braceStack.filter(b => b === 'func' || b === 'lambda').length;
     let lastSig = null; // last significant emitted token value
     const exprStartPrev = new Set(['=', '(', ',', 'return', '[', '?', ':', '+', '-', '*', '/', '%', '==', '!=', '<', '>', '<=', '>=', '&&', '||', '!', '+=', '-=', '*=', '/=', '{', '<<', '&', '|']);
 
+    // an array size written inside a class may name one of its constants: char buf[BUF]
+    const dimTok = (t) => { if (t.t !== 'id' || !curClass || methodLocals.has(t.v)) return t.v; const m = memberOf(curClass, t.orig || t.v); return m ? (m.isStatic ? m.owner + '.' : 'this.') + (t.orig || t.v) : t.v; };
     function emitDeclarator(i, type) {
       // toks[i] is the identifier name. returns new index (pointing at token after handled part)
       const nameTok = toks[i];
@@ -1420,7 +1507,7 @@ const Compiler = (() => {
         else if (!type.isClass && !traceGlobals.includes(nameTok.v)) traceGlobals.push(nameTok.v);
       }
       if (type.isClass) ctx.varTypes[nameTok.v] = type.name;
-      else if (ctx.varTypes[nameTok.v] && !funcDepth()) delete ctx.varTypes[nameTok.v];
+      else delete ctx.varTypes[nameTok.v];   // a plain variable hides any object of that name (restored when the function ends)
       if (type.ptr) ctx.ptrVars.add(nameTok.v); else ctx.ptrVars.delete(nameTok.v);
       if (type.name === 'vector' && type.elem) ctx.vecElem[nameTok.v] = type.elem; else delete ctx.vecElem[nameTok.v];
       emit(nameTok, nameTok.v);
@@ -1443,7 +1530,7 @@ const Compiler = (() => {
         const T = type.name;
         if (dims.length && !type.ptr) {
           if (nxt.v === '=') { emit(nxt, '='); out.push(` await __asv(${T},`); return { idx: j + 1, closeWrap: true }; }
-          out.push(` = await __arrT(${T}, ${dims.map(d => d ? '(' + d.map(t => t.v).join(' ') + ')' : '0').join(', ')})`); return { idx: j, closeWrap: false };
+          out.push(` = await __arrT(${T}, ${dims.map(d => d ? '(' + d.map(dimTok).join(' ') + ')' : '0').join(', ')})`); return { idx: j, closeWrap: false };
         }
         if (nxt.v === '=') { emit(nxt, '='); if (type.ptr) return { idx: j + 1, closeWrap: false }; out.push(` await __as(${T},`); return { idx: j + 1, closeWrap: true }; }
         if (nxt.v === '(') { out.push(type.ptr ? ' = ' : ` = await __mk(${T})`); return { idx: j, closeWrap: false }; }
@@ -1469,12 +1556,14 @@ const Compiler = (() => {
       if (nxt.v === '(' && !type.isClass) { out.push(' = '); return { idx: j, closeWrap: false }; }
       // no initializer
       if (dims.length) {
-        const dimTxt = dims.map(d => d ? '(' + d.map(t => t.v).join(' ') + ')' : '0');
+        const dimTxt = dims.map(d => d ? '(' + d.map(dimTok).join(' ') + ')' : '0');
         out.push(` = __arr(${dimTxt.join(',')})`);
       } else if (type.isClass) out.push(` =${reg} new ${type.name}()${reg ? ')' : ''}`);
       else if (type.name === 'string') out.push(' = ""');
       else if (type.name === 'bool') out.push(' = false');
       else if (type.name === 'vector') out.push(' = []');
+      else if (type.name === 'fnptr') out.push(' = null');
+      else if (type.name === 'va_list') out.push(' = __va');
       else if (type.name === 'auto') { }
       else out.push(' = 0');
       return { idx: j, closeWrap: false };
@@ -1484,7 +1573,7 @@ const Compiler = (() => {
     while (i < toks.length) {
       const t = toks[i];
       if (t.t === 'eof') { out.push(t.pre); break; }
-      if (t.t === 'raw') { out.push(t.pre + t.v); i++; if (t.v) { stmtStart = true; lastSig = ';'; } continue; }
+      if (t.t === 'raw') { out.push(t.pre + t.v); i++; if (t.v && !t.inExpr) { stmtStart = true; lastSig = ';'; } continue; }
       if (TR && t.t !== 'pp') {
         const top = braceStack[braceStack.length - 1];
         if (stmtStart && parenDepth === 0 && !decl && !cout && funcDepth() > 0 && (top === 'func' || top === 'block')) {
@@ -1504,6 +1593,7 @@ const Compiler = (() => {
       if (t.t === 'pp') {
         const m = /^#\s*define\s+([A-Za-z_]\w*)(\(([^)]*)\))?\s*(.*)$/.exec(t.v);
         if (m && (m[1] === 'waitUntil' || m[1] === 'repeat')) { out.push(t.pre); }
+        else if (m && m[2]) { out.push(t.pre); ctx.declared.add(m[1]); }   // function-like macros are pasted where they're used
         else if (m) {
           ctx.declared.add(m[1]);
           if (m[2] && /;|\bdo\b|\{|\bwhile\b|\bfor\b/.test(m[4])) { out.push(t.pre); warn(t, `macro '${m[1]}' is too complex for the simulator — write it as a function instead`); }
@@ -1525,7 +1615,7 @@ const Compiler = (() => {
           i = j + 1; continue;
         }
         if (t.v === 'extern' && toks[i + 1].t === 'str' && toks[i + 2].v === '{') { out.push(t.pre + toks[i + 1].pre); i += 2; continue; }
-        if (t.v === 'extern' || t.v === 'typedef' || (t.v === 'template')) {
+        if (t.v === 'extern' || t.v === 'typedef' || t.v === 'template' || t.v === 'static_assert') {
           if (t.v === 'template') err(t, 'templates are not supported in the simulator');
           let j = i; while (toks[j].v !== ';' && toks[j].t !== 'eof') j++;
           for (let k = i; k <= j; k++) out.push(toks[k].pre);
@@ -1577,6 +1667,18 @@ const Compiler = (() => {
             if (toks[nameIdx + 1].v === '.' && userClass(toks[nameIdx].v) && toks[nameIdx + 2].t === 'id' && toks[nameIdx + 3].v === '(' && funcDepth() === 0) { qual = { cls: toks[nameIdx].v }; nameIdx += 2; }
           }
         }
+        if (!qual && ty && toks[ty.end].v === '(' && toks[ty.end + 1].v === '*') {
+          let n = ty.end + 2; while (toks[n].t === 'id' && ['const', 'volatile'].includes(toks[n].v)) n++;
+          const pe1 = matchIdx(toks, ty.end);
+          if (toks[n].t === 'id' && pe1 > 0 && toks[pe1 + 1].v === '(') {
+            const pe2 = matchIdx(toks, pe1 + 1), nm = toks[n];
+            ctx.declared.add(nm.v); if (curClass) methodLocals.add(nm.v);
+            out.push(t.pre + 'let ' + nm.v); for (let k = i + 1; k <= pe2; k++) out.push(toks[k].pre.replace(/[^\n]/g, ''));
+            decl = { parenDepth, braceLen: braceStack.length, type: { name: 'fnptr' }, closeWrap: false };
+            if (toks[pe2 + 1].v === '=') { emit(toks[pe2 + 1], '='); i = pe2 + 2; lastSig = '='; } else { out.push(' = null'); i = pe2 + 1; lastSig = 'x'; }
+            stmtStart = false; continue;
+          }
+        }
         if (ty && nameIdx >= 0) {
           const nameTok = toks[nameIdx];
           // Qualified function definition of something that isn't one of your classes
@@ -1588,6 +1690,7 @@ const Compiler = (() => {
             const firstParamIsType = paramToks.length === 0 || (paramToks[0].t === 'id' && (PRIM_TYPES.has(paramToks[0].v) || QUALIFIERS.has(paramToks[0].v) || (isClass(paramToks[0].v) && paramToks[1] && (paramToks[1].t === 'id' || paramToks[1].v === '&' || paramToks[1].v === '*'))));
             const isFuncDef = after.v === '{' && funcDepth() === 0;
             const isProto = !qual && after.v === ';' && funcDepth() === 0 && (!ty.isClass || firstParamIsType);
+            if (isFuncDef) typeSnap = snapTypes();
             // the method or constructor version this definition belongs to (default arguments come from its declaration)
             let mver = null;
             if (qual && isFuncDef) {
@@ -1608,19 +1711,26 @@ const Compiler = (() => {
               }
               if (cur.length) params.push(cur);
               const jsParams = [], copies = [];
-              const declParams = mver && mver.params ? mver.params : [];
+              let declParams = mver && mver.params ? mver.params : [];
+              if (!qual && isFuncDef && ctx.protoParams[nameTok.v]) {
+                const mine = splitParams(paramToks), sg = paramSig(mine).join();
+                const cands = ctx.protoParams[nameTok.v].filter(pp => pp.length === mine.length);
+                declParams = cands.find(pp => paramSig(pp).join() === sg) || (cands.length === 1 ? cands[0] : []);
+              }
               let pk = -1;
               for (const p of params) {
                 if (p.length === 1 && p[0].v === 'void') continue;
                 pk++;
+                if (p.length === 1 && p[0].v === '...') { jsParams.push('...__va'); ctx.declared.add('__va'); continue; }   // variadic: the extra arguments
                 const eq = p.findIndex(x => x.v === '=');
                 const head = eq >= 0 ? p.slice(0, eq) : p;
-                const ids = head.filter(x => x.t === 'id');
-                const pname = (ids.length >= 2 || (ids.length === 1 && !PRIM_TYPES.has(ids[0].v) && !isClass(ids[0].v))) ? ids[ids.length - 1].v : null;
-                if (!pname) { if (isFuncDef) err(p[0] || nameTok, `parameter needs a name in function '${nameTok.v}'`); continue; }
+                const fp = head.findIndex((x, k) => x.v === '(' && head[k + 1] && head[k + 1].v === '*');   // void (*cb)(int)
+                const ids = fp >= 0 ? head.slice(fp + 2).filter(x => x.t === 'id' && !['const', 'volatile'].includes(x.v)).slice(0, 1) : head.filter(x => x.t === 'id');
+                let pname = fp >= 0 ? (ids[0] && ids[0].v) : (ids.length >= 2 || (ids.length === 1 && !PRIM_TYPES.has(ids[0].v) && !isClass(ids[0].v) && !ctx.aliases[ids[0].v])) ? ids[ids.length - 1].v : null;
+                if (!pname) { if (!ids.length) { if (isFuncDef) err(p[0] || nameTok, `parameter needs a name in function '${nameTok.v}'`); continue; } pname = '__p' + pk; }   // unnamed parameter: fine in C++
                 const ptype = head.find((x, k) => x.t === 'id' && isClass(x.v) && !(head[k + 1] && head[k + 1].v === '.'));
                 const pref = head.some(x => x.v === '&' || x.v === '*' || x.v === '&&');
-                if (ptype) ctx.varTypes[pname] = ptype.v;
+                if (ptype) ctx.varTypes[pname] = ptype.v; else delete ctx.varTypes[pname];
                 if (pref) ctx.ptrVars.add(pname); else ctx.ptrVars.delete(pname);
                 if (ptype && userClass(ptype.v) && !pref && isFuncDef) copies.push(pname);
                 const vt = head.findIndex(x => x.v === 'vector'); if (vt >= 0 && head[vt + 1] && head[vt + 1].v === '<' && head[vt + 2]) ctx.vecElem[pname] = head[vt + 2].v;
@@ -1630,6 +1740,7 @@ const Compiler = (() => {
               }
               if (isProto) {
                 ctx.protos.add(nameTok.v);
+                (ctx.protoParams[nameTok.v] = ctx.protoParams[nameTok.v] || []).push(splitParams(paramToks));
                 for (let k = i; k <= pe + 1; k++) out.push(toks[k].pre.replace(/[^\n]/g, ''));
                 i = pe + 2; stmtStart = true; continue;
               }
@@ -1655,7 +1766,7 @@ const Compiler = (() => {
                 if (/\b(int|double|float|long|short|char|unsigned|signed|uint\w*|int\w*_t|size_t)\b/.test(tname)) return 'n';
                 return 'o';
               });
-              const minArgs = params.filter(p => !(p.length === 1 && p[0].v === 'void') && !p.some(x => x.v === '=')).length;
+              const minArgs = params.filter((p, k) => !(p.length === 1 && p[0].v === 'void') && !p.some(x => x.v === '=') && !(declParams[k] && declParams[k].some(x => x.v === '='))).length;
               const ov = ctx.overloads[nameTok.v] || (ctx.overloads[nameTok.v] = []);
               let jsName = nameTok.v;
               const same = ov.find(o => o.sig.join() === sig.join());
@@ -1712,7 +1823,7 @@ const Compiler = (() => {
         const prevIsDot = lastSig === '.';
         // inside a method: a member name means this->name (or Cls::name for statics)
         let head = t.v, mem = null;
-        if (curClass && !prevIsDot && !methodLocals.has(t.v) && !KEYWORDS.has(t.v)) { mem = memberOf(curClass, t.v); if (mem) head = (mem.isStatic ? mem.owner + '.' : 'this.') + t.v; }
+        if (curClass && !prevIsDot && !methodLocals.has(t.v) && !KEYWORDS.has(t.v)) { const nm = t.orig || t.v; mem = memberOf(curClass, nm); if (mem) head = (mem.isStatic ? mem.owner + '.' : 'this.') + nm; }
         // Base::method(...) inside a derived class calls the base version on this object
         if (curClass && !prevIsDot && !mem && userClass(t.v) && toks[i + 1].v === '.' && toks[i + 2].t === 'id' && toks[i + 3].v === '(' && isAncestor(t.v, curClass)) {
           const bm = memberOf(t.v, toks[i + 2].v);
@@ -1722,6 +1833,7 @@ const Compiler = (() => {
             parenDepth++; i += 4; lastSig = '('; stmtStart = false; continue;
           }
         }
+        if (t.v === 'new' && toks[i + 1].t === 'id' && !userClass(toks[i + 1].v) && isClass(toks[i + 1].v) && toks[i + 2].v === '(') { out.push(t.pre); i++; continue; }   // new thread(...): the class call adds `new`
         if (t.v === 'new' && toks[i + 1].t === 'id' && userClass(toks[i + 1].v)) {
           if (toks[i + 2].v === '(' || toks[i + 2].v === '{') { out.push(t.pre); i++; continue; }
           emit(t, `(await __mk(${toks[i + 1].v})())`); out.push(toks[i + 1].pre.replace(/[^\n]/g, '')); i += 2; lastSig = 'x'; stmtStart = false; continue;
@@ -1733,6 +1845,11 @@ const Compiler = (() => {
         }
         if (t.v === 'return' && curFnRet && toks[i + 1].v === '{') {
           emit(t, `return await __as(${curFnRet},`); closeAs.set(matchIdx(toks, i + 1), '])'); i++; lastSig = '('; stmtStart = false; continue;
+        }
+        // *this = Cls();  -> copy the new values into this object
+        if (t.v === 'this' && curClass && toks[i + 1].v === '=' && toks[i + 2].v !== '=' && funcDepth() > 0) {
+          emit(t, `Object.assign(this, await __as(${curClass},`); out.push(toks[i + 1].pre.replace(/[^\n]/g, ''));
+          assignWrap = { parenDepth, braceLen: braceStack.length, close: '))' }; i += 2; lastSig = '('; stmtStart = false; continue;
         }
         // whole-object assignment copies the value: a = b;  a = {1, 2};
         if (stmtStart && funcDepth() > 0 && !decl && !prevIsDot && toks[i + 1].v === '=' && toks[i + 2].v !== '=') {
@@ -1783,7 +1900,41 @@ const Compiler = (() => {
         }
         if (t.v === 'do' && toks[i + 1].v === '{') loopHeaderEnds.add(i);
         if (t.v === 'case' || t.v === 'default') pendingCase = true;
-        if (t.v === 'sizeof') { err(t, "'sizeof' is not supported in the simulator"); }
+        // static_cast<int>(x) -> __int(x);  <double>(x) -> (x);  <bool>(x) -> !!(x);  your class -> a copy
+        if (/^(static|const|reinterpret|dynamic)_cast$/.test(t.v) && toks[i + 1].v === '<' && !prevIsDot) {
+          const c = matchAngle(toks, i + 1);
+          if (c > 0 && toks[c + 1].v === '(') {
+            const ty2 = toks.slice(i + 2, c).filter(x => x.t === 'id' && !QUALIFIERS.has(x.v)).map(x => x.v);
+            const ptr2 = toks.slice(i + 2, c).some(x => x.v === '*' || x.v === '&');
+            const tn = ty2[ty2.length - 1] || '';
+            emit(t, ptr2 ? '' : INT_TYPES.has(tn) || ty2.includes('unsigned') ? '__int' : tn === 'bool' ? '!!' : userClass(tn) ? `await __as.bind(null, ${tn})` : '');
+            for (let k = i + 1; k <= c; k++) out.push(toks[k].pre.replace(/[^\n]/g, ''));
+            i = c + 1; lastSig = 'x'; stmtStart = false; continue;
+          }
+        }
+        // std::sort(a, a + n), std::sort(v.begin(), v.end()) [, compare]
+        if (t.v === 'sort' && toks[i + 1].v === '(' && !prevIsDot && !ctx.funcs.sort) {
+          const pe = matchIdx(toks, i + 1), args = splitParams(toks.slice(i + 2, pe));
+          if (args.length >= 2) {
+            const a = args[0], b = args[1], txt = (l) => l.map(x => x.v).join(' ');
+            const beg = a.length >= 4 && txt(a.slice(-4)) === '. begin ( )', end = b.length >= 4 && txt(b.slice(-4)) === '. end ( )';
+            const plus = b.findIndex(x => x.v === '+'), bHead = plus > 0 ? txt(b.slice(0, plus)) : null;
+            if ((beg && end) || (bHead !== null && bHead === txt(a))) {
+              const blank = (x) => { x.v = ''; x.t = 'raw'; };
+              emit(t, '__sortn');
+              if (beg) { a.slice(-4).forEach(blank); b.forEach(blank); b[0].v = 'Infinity'; b[0].t = 'num'; }
+              else b.slice(0, plus + 1).forEach(blank);
+              i++; lastSig = 'x'; stmtStart = false; continue;
+            }
+          }
+        }
+        if (t.v === 'sizeof' && !prevIsDot) {   // sizes are only approximate in the simulator, but sizeof(a) / sizeof(a[0]) is exact
+          if (toks[i + 1].v === '(') {
+            const pe = matchIdx(toks, i + 1), ty3 = parseType(i + 2);
+            if (ty3 && ty3.end === pe && !ty3.user) { emit(t, `__sizeof(${JSON.stringify(ty3.name)})`); for (let k = i + 1; k <= pe; k++) out.push(toks[k].pre.replace(/[^\n]/g, '')); i = pe + 1; lastSig = 'x'; stmtStart = false; continue; }
+          }
+          emit(t, '__sizeof'); i++; lastSig = 'x'; stmtStart = false; continue;
+        }
 
         // C-style cast: (int) x  -> handled at '(' below
         // lambda check
@@ -1832,15 +1983,15 @@ const Compiler = (() => {
         const v = t.v;
         if (v === '(') {
           // C-style cast (int)x, (double)(a/b)
-          const ty = toks[i + 1].t === 'id' && (PRIM_TYPES.has(toks[i + 1].v)) ? parseType(i + 1) : null;
-          if (ty && toks[ty.end].v === ')' && exprStartPrev.has(lastSig || '(') ) {
+          const castable = (v, nx) => PRIM_TYPES.has(v) || ((userClass(v) || ctx.aliases[v] || isClass(v)) && (nx.v === '*' || nx.v === '&' || nx.v === ')'));
+          const ty = toks[i + 1].t === 'id' && (castable(toks[i + 1].v, toks[i + 2]) || (QUALIFIERS.has(toks[i + 1].v) && toks[i + 2].t === 'id' && castable(toks[i + 2].v, toks[i + 3]))) ? parseType(i + 1) : null;
+          if (ty && toks[ty.end].v === ')' && (exprStartPrev.has(lastSig || '(') || stmtStart || [';', '}', 'else', 'return'].includes(lastSig))) {
             const nx = toks[ty.end + 1];
             if (nx && (nx.t !== 'op' || ['(', '-', '!', '+'].includes(nx.v))) {
               for (let k = i; k <= ty.end; k++) out.push(toks[k].pre.replace(/[^\n]/g, ''));
               i = ty.end + 1; continue;
             }
           }
-          if (toks[i - 1] && toks[i - 1].v === ']' && lastSig === ']') { err(t, 'lambda functions are not supported in the simulator — use a named function instead'); }
           if (toks[i - 1] && ['push_back', 'emplace_back'].includes(toks[i - 1].v) && toks[i - 2] && toks[i - 2].v === '.' && toks[i - 3] && toks[i - 3].t === 'id' && !closeAs.has(matchIdx(toks, i))) {
             const ct = chainType(i - 3), el = (ct && ct.elem && userClass(ct.elem) ? ct.elem : null) || vecElemOf(toks[i - 3].v);
             if (el) { parenDepth++; const pe = matchIdx(toks, i); emit(t, toks[i - 1].v === 'push_back' ? `(await __as(${el}, ` : `(await __mk(${el})(`); closeAs.set(pe, '))'); i++; lastSig = '('; continue; }
@@ -1871,15 +2022,29 @@ const Compiler = (() => {
           if (toks[i] && toks[i].v === ';' && kind !== 'init') { /* `};` fine */ }
           continue;
         }
-        if (v === ';' && assignWrap && parenDepth === assignWrap.parenDepth && braceStack.length === assignWrap.braceLen) { out.push(')'); assignWrap = null; }
+        if (v === ';' && assignWrap && parenDepth === assignWrap.parenDepth && braceStack.length === assignWrap.braceLen) { out.push(assignWrap.close || ')'); assignWrap = null; }
         if (v === ';') { emit(t, ';'); i++; stmtStart = true; lastSig = ';'; if (forInitParen >= 0 && parenDepth >= forInitParen) stmtStart = false; continue; }
         if (v === ':' && pendingCase) { pendingCase = false; emit(t, ':'); i++; stmtStart = true; lastSig = ':'; continue; }
-        if ((v === '&' || v === '*') && exprStartPrev.has(lastSig === null ? '(' : lastSig) ) {
+        const headerClose = lastSig === ')' && toks[i - 1] && toks[i - 1].v === ')' && (() => { let d = 0, k = i - 1; for (; k >= 0; k--) { if (toks[k].v === ')') d++; else if (toks[k].v === '(' && --d === 0) break; } return toks[k - 1] && ['if', 'for', 'while', 'switch'].includes(toks[k - 1].v); })();
+        if ((v === '&' || v === '*') && (exprStartPrev.has(lastSig === null ? '(' : lastSig) || stmtStart || [';', '}', 'else', 'do', 'return'].includes(lastSig) || headerClose)) {
           // unary address-of / dereference -> drop
           out.push(t.pre); i++; continue;
         }
-        if (v === '[' && toks[i + 1] && (toks[i + 1].v === ']' || toks[i + 1].v === '&' || toks[i + 1].v === '=') && exprStartPrev.has(lastSig === null ? '(' : lastSig)) {
-          err(t, 'lambda functions are not supported in the simulator — use a named function instead');
+        if (v === '[' && exprStartPrev.has(lastSig === null ? '(' : lastSig)) {
+          const c = matchIdx(toks, i);
+          let k = c + 1, params = [];
+          if (c > 0 && toks[k].v === '(') { const pe = matchIdx(toks, k); params = splitParams(toks.slice(k + 1, pe)); k = pe + 1; }
+          while (toks[k].t === 'id' && ['mutable', 'constexpr', 'noexcept'].includes(toks[k].v)) k++;
+          if (toks[k].v === '->') { k++; while (toks[k].v !== '{' && toks[k].t !== 'eof' && toks[k].v !== ';') k++; }
+          if (c > 0 && toks[k].v === '{' && (toks[c + 1].v === '(' || toks[c + 1].v === '{' || toks[c + 1].t === 'id' || toks[c + 1].v === '->')) {
+            const names = params.map((p, n) => { if (p.length === 1 && p[0].v === '...') return '...__va'; const ids = p.filter(x => x.t === 'id' && !QUALIFIERS.has(x.v)); const eq = p.findIndex(x => x.v === '='); const head = eq >= 0 ? p.slice(0, eq) : p; const hid = head.filter(x => x.t === 'id' && !QUALIFIERS.has(x.v)); return (hid.length >= 2 || (hid.length === 1 && !PRIM_TYPES.has(hid[0].v) && !isClass(hid[0].v)) ? hid[hid.length - 1].v : '__p' + n) + (eq >= 0 ? '=' + p.slice(eq + 1).map(x => x.v).join(' ') : ''); });
+            for (const nm of names) { const b = nm.split('=')[0].replace('...', ''); ctx.declared.add(b); if (curClass) methodLocals.add(b); }
+            emit(t, `(async (${names.join(', ')}) =>`);
+            for (let q = i + 1; q < k; q++) out.push(toks[q].pre.replace(/[^\n]/g, ''));
+            emit(toks[k], '{'); bpush('lambda', names.map(x => x.split('=')[0].replace('...', '')));
+            closeAs.set(matchIdx(toks, k), '})');
+            i = k + 1; stmtStart = true; lastSig = '{'; continue;
+          }
         }
         if (v === '/' ) { /* integer division note: JS divides as double */ }
         emit(t, v); i++; lastSig = v; stmtStart = false; continue;
@@ -1937,7 +2102,7 @@ const Compiler = (() => {
   // ------------------------------------------------------------ compile all
   // files: [{name, content}] ; returns {code, diags, lineMap, info}
   function compile(files, api, opts = {}) {
-    const ctx = { trace: !!opts.trace, overloads: {}, diags: [], declared: new Set(), used: [], varTypes: {}, funcs: {}, protos: new Set(), userTypes: new Set(), enumTypes: new Set(), classes: {}, ptrVars: new Set(), vecElem: {} };
+    const ctx = { trace: !!opts.trace, overloads: {}, diags: [], declared: new Set(), used: [], varTypes: {}, funcs: {}, protos: new Set(), userTypes: new Set(), enumTypes: new Set(), classes: {}, ptrVars: new Set(), vecElem: {}, aliases: {}, renames: {}, protoParams: {} };
     let order = files.slice().sort((a, b) => rank(a.name) - rank(b.name));
     // headers that #include other headers come after them (matched by the end of the path)
     const hdrs = order.filter(f => rank(f.name) === 0);
@@ -1953,9 +2118,40 @@ const Compiler = (() => {
       order = sorted.concat(order.filter(f => rank(f.name) !== 0));
     }
     function rank(n) { if (/\.h(pp)?$/.test(n)) return 0; if (/config/i.test(n)) return 1; if (/main\.c/i.test(n)) return 3; return 2; }
-    ctx.ns = scanNamespaces(order.filter(f => /\.(c|cpp|cc|h|hpp)$/i.test(f.name)));
-    try { ctx.classes = scanClasses(order.filter(f => /\.(c|cpp|cc|h|hpp)$/i.test(f.name)), ctx.ns); } catch (e) { ctx.classes = {}; }
+    const src = order.filter(f => /\.(c|cpp|cc|h|hpp)$/i.test(f.name));
+    const P = opts.only && opts.prev && opts.prev.shared ? opts.prev.shared : null;
+    if (P) return compileOne(files, api, opts, ctx, P);
+    ctx.macros = collectMacros(src);
+    ctx.ns = scanNamespaces(src);
+    {
+      const seen = {};
+      for (const f of order) {
+        if (!/\.(c|cpp|cc)$/i.test(f.name)) continue;
+        const code = f.content.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+        for (const m of code.matchAll(/(^|[;{}]\s*)(?:typedef\s+)?(?:struct|class)\s+([A-Za-z_]\w*)\s*(?:final\s*)?[:{]/gm)) {
+          if (/\benum\s*$/.test(code.slice(Math.max(0, m.index - 6), m.index + m[1].length))) continue;
+          const n = m[2]; (seen[n] = seen[n] || []); if (!seen[n].includes(f.name)) seen[n].push(f.name);
+        }
+      }
+      for (const [n, fl] of Object.entries(seen)) fl.slice(1).forEach((fn, k) => { (ctx.renames[fn] = ctx.renames[fn] || {})[n] = `${n}$f${k + 2}`; });
+    }
+    try { ctx.classes = scanClasses(order.filter(f => /\.(c|cpp|cc|h|hpp)$/i.test(f.name)), ctx.ns, ctx.renames); } catch (e) { ctx.classes = {}; }
     for (const n of Object.keys(ctx.classes)) { ctx.userTypes.add(n); ctx.declared.add(n); }
+    // type aliases: using Name = type;  typedef type Name;  typedef void (*Name)(...);
+    for (const f of order) {
+      const code = f.content.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+      for (const m of code.matchAll(/\busing\s+([A-Za-z_]\w*)\s*=\s*([^;]+);/g)) addAlias(m[1], m[2]);
+      for (const m of code.matchAll(/\btypedef\s+([^;{}]+);/g)) {
+        const fp = /\(\s*\*\s*([A-Za-z_]\w*)\s*\)/.exec(m[1]);
+        if (fp) addAlias(fp[1], 'void (*)()'); else { const w = m[1].trim().split(/[\s*&]+/); if (w.length >= 2) addAlias(w[w.length - 1], w.slice(0, -1).join(' ')); }
+      }
+    }
+    function addAlias(name, target) {
+      if (ctx.classes[name] || PRIM_TYPES.has(name)) return;
+      const t = target.replace(/\b(const|std\s*::\s*|vex\s*::\s*)/g, '').trim();
+      ctx.aliases[name] = { fn: /\(\s*\*/.test(t) || /function\s*</.test(t), cls: /^[A-Za-z_]\w*$/.test(t) && ctx.classes[t] ? t : null, int: INT_TYPES.has(t.split(/\s+/).pop()) };
+      ctx.declared.add(name);
+    }
     // pre-scan for enum / user type names so declarations work across files
     for (const f of order) {
       const re = /\benum\s+(?:class\s+|struct\s+)?([A-Za-z_]\w*)/g; let m;
@@ -2007,8 +2203,37 @@ const Compiler = (() => {
       }
     }
     // prototypes with no definition that are used are handled above
-    for (const d of ctx.diags) d.msg = d.msg.replace(/\b([A-Za-z_]\w*)\$(?=[A-Za-z_])/g, '$1::');
-    return { code, diags: dedupe(ctx.diags), lineMap, funcs: ctx.funcs, varTypes: ctx.varTypes, declared: ctx.declared, traceGlobals: ctx.traceGlobals || [] };
+    for (const d of ctx.diags) d.msg = d.msg.replace(/\$f\d+\b/g, '').replace(/\b([A-Za-z_]\w*)\$(?=[A-Za-z_])/g, '$1::');
+    const shared = { ns: ctx.ns, classes: ctx.classes, macros: ctx.macros, aliases: ctx.aliases, renames: ctx.renames, protoParams: ctx.protoParams, userTypes: ctx.userTypes, enumTypes: ctx.enumTypes, declared: ctx.declared, varTypes: Object.assign({}, ctx.varTypes), funcs: ctx.funcs, protos: ctx.protos, overloads: ctx.overloads };
+    return { code, diags: dedupe(ctx.diags), lineMap, funcs: ctx.funcs, varTypes: ctx.varTypes, declared: ctx.declared, traceGlobals: ctx.traceGlobals || [], shared };
+  }
+  // While typing: check only the open file, using what the last full check learned about every other
+  // file (namespaces, classes, macros, declared names). Build / Run always check the whole project.
+  function compileOne(files, api, opts, ctx, P) {
+    const f = files.find(x => x.name === opts.only);
+    if (!f || !/\.(c|cpp|cc|h|hpp)$/i.test(f.name)) return { diags: [], partial: true, varTypes: {}, declared: new Set(P.declared) };
+    // the open file's own namespaces and classes may have changed: rescan just it and merge
+    const ns1 = scanNamespaces([f]);
+    const ns = { members: new Set([...P.ns.members, ...ns1.members]), names: new Set([...P.ns.names, ...ns1.names]), types: new Set([...P.ns.types, ...ns1.types]), enums: new Set([...(P.ns.enums || []), ...(ns1.enums || [])]) };
+    const classes = Object.assign({}, P.classes);
+    try { Object.assign(classes, scanClasses([f], ns, P.renames)); } catch (e) { }
+    Object.assign(ctx, { ns, classes, macros: P.macros, aliases: P.aliases, renames: P.renames, protoParams: Object.assign({}, P.protoParams), enumTypes: new Set(P.enumTypes), funcs: Object.assign({}, P.funcs), protos: new Set(P.protos) });
+    ctx.userTypes = new Set([...P.userTypes, ...Object.keys(classes)]);
+    ctx.declared = new Set([...P.declared, ...Object.keys(classes)]);
+    ctx.varTypes = Object.assign({}, P.varTypes);
+    for (const m of f.content.matchAll(/\benum\s+(?:class\s+|struct\s+)?([A-Za-z_]\w*)/g)) { ctx.userTypes.add(m[1]); ctx.enumTypes.add(m[1]); }
+    for (const c of Object.values(classes)) { for (const l of Object.values(c.methods)) l.forEach(v => { if (v.file === f.name) v.defined = false; }); c.ctors.forEach(v => { if (v.file === f.name) v.defined = false; }); }
+    transpileFile(f.name, f.content, api, ctx);
+    semicolonCheck(f.name, f.content, ctx.diags);
+    const reported = new Set();
+    for (const u of ctx.used) {
+      if (ctx.declared.has(u.name) || api.globals.has(u.name) || KEYWORDS.has(u.name) || PRIM_TYPES.has(u.name) || reported.has(u.name) || Object.prototype.hasOwnProperty.call(api.classes, u.name)) continue;
+      reported.add(u.name);
+      const sg = suggest(u.name, [...ctx.declared, ...api.globals]);
+      ctx.diags.push({ file: u.tok.file, line: u.tok.line, col: u.tok.col, sev: 'error', msg: `use of undeclared identifier '${u.name}'${HINTS[u.name] ? ` — ${HINTS[u.name]}` : sg ? `; did you mean '${sg}'?` : ''}` });
+    }
+    for (const d of ctx.diags) d.msg = d.msg.replace(/\$f\d+\b/g, '').replace(/\b([A-Za-z_]\w*)\$(?=[A-Za-z_])/g, '$1::');
+    return { diags: dedupe(ctx.diags.filter(d => d.file === f.name)), partial: true, file: f.name, varTypes: ctx.varTypes, declared: ctx.declared };
   }
   function dedupe(ds) {
     const seen = new Set(); const out = [];
@@ -3180,8 +3405,21 @@ const isVelU = (v) => v === 'pct' || v === 'rpm' || v === 'dps';
 const isTimeU = (v) => v === 'msec' || v === 'sec';
 const isDistU = (v) => v === 'mm' || v === 'inches' || v === 'cm';
 const dirSign = (d) => d === 'rev' ? -1 : 1;
-function fmtNum(v) { if (typeof v === 'number') return Number.isInteger(v) ? String(v) : v.toFixed(2); if (typeof v === 'boolean') return v ? '1' : '0'; return String(v); }
+function fmtNum(v) { if (typeof v === 'number') return Number.isInteger(v) ? String(v) : v.toFixed(2); if (typeof v === 'boolean') return v ? '1' : '0'; if (Array.isArray(v)) return __cstr(v); return String(v); }
+// C strings: a char array (char buf[64]) holds one character per slot, ending at 0
+function __cstr(v) {
+  if (!Array.isArray(v)) return v == null ? '' : String(v);
+  let s = ''; for (const c of v) { if (c === 0 || c === '' || c == null || c === '\0') break; s += typeof c === 'number' ? String.fromCharCode(c) : c; } return s;
+}
+function __fill(buf, str, n) {   // write a string into a char array, like strncpy/snprintf
+  if (!Array.isArray(buf)) return;
+  const cap = Math.max(0, Math.min(n == null ? Infinity : n, buf.length || Infinity) - 1);
+  const t = String(str).slice(0, Number.isFinite(cap) ? cap : undefined);
+  for (let k = 0; k < t.length; k++) buf[k] = t[k];
+  buf[t.length] = 0;
+}
 function sprintf(fmt, ...args) {
+  if (Array.isArray(fmt)) fmt = __cstr(fmt);
   if (typeof fmt !== 'string') return [fmt, ...args].map(fmtNum).join('');
   let ai = 0;
   return fmt.replace(/%([-+ 0#]*)(\d+|\*)?(?:\.(\d+|\*))?(hh|h|ll|l|L|z)?([diufFeEgGxXoscp%])/g, (m, flags, width, prec, len, conv) => {
@@ -3196,7 +3434,7 @@ function sprintf(fmt, ...args) {
       case 'x': case 'X': s = (Math.trunc(Number(v)) >>> 0).toString(16); if (conv === 'X') s = s.toUpperCase(); break;
       case 'o': s = (Math.trunc(Number(v)) >>> 0).toString(8); break;
       case 'c': s = typeof v === 'number' ? String.fromCharCode(v) : String(v)[0] || ''; break;
-      case 's': s = String(v ?? ''); if (prec !== undefined) s = s.slice(0, +prec); break;
+      case 's': s = Array.isArray(v) ? __cstr(v) : String(v ?? ''); if (prec !== undefined) s = s.slice(0, +prec); break;
       default: s = String(v);
     }
     if (flags && flags.includes('+') && /[dif]/.test(conv) && Number(v) >= 0) s = '+' + s;
@@ -3416,7 +3654,7 @@ class BrainScreen {
   _lineH() { return this.font === 20 ? 20 : Math.round(this.font * 1.0); }
   _charW() { return Math.round(this.font * 0.6); }
   print(...a) {
-    const s = (typeof a[0] === 'string' && a.length > 1 && a[0].includes('%')) ? sprintf(...a) : a.map(fmtNum).join('');
+    const s = ((typeof a[0] === 'string' || Array.isArray(a[0])) && a.length > 1 && __cstr(a[0]).includes('%')) ? sprintf(...a) : a.map(fmtNum).join('');
     const c = this.ctx; if (!c) return;
     c.font = `${this.font}px ui-monospace, Menlo, Consolas, monospace`; c.textBaseline = 'alphabetic';
     const x = (this.col - 1) * this._charW(), y = this.row * this._lineH() - 4;
@@ -3426,7 +3664,7 @@ class BrainScreen {
   }
   printAt(x, y, ...a) {
     const opaque = typeof a[0] === 'boolean' ? a.shift() : false;
-    const s = (typeof a[0] === 'string' && a.length > 1 && a[0].includes('%')) ? sprintf(...a) : a.map(fmtNum).join('');
+    const s = ((typeof a[0] === 'string' || Array.isArray(a[0])) && a.length > 1 && __cstr(a[0]).includes('%')) ? sprintf(...a) : a.map(fmtNum).join('');
     const c = this.ctx; if (!c) return;
     c.font = `${this.font}px ui-monospace, Menlo, Consolas, monospace`;
     if (opaque) { c.fillStyle = this.fill; c.fillRect(x, y - this.font + 3, s.length * this._charW(), this.font + 2); }
@@ -3440,6 +3678,9 @@ class BrainScreen {
   clearLine(r) { const c = this.ctx; if (!c) return; const row = r || this.row; c.fillStyle = '#000'; c.fillRect(0, (row - 1) * this._lineH(), 480, this._lineH()); this.col = 1; }
   setPenColor(c) { this.pen = colorToCss(c); } setFillColor(c) { this.fill = colorToCss(c); }
   setPenWidth(w) { this.penW = w; } setFont(f) { const m = /(\d+)/.exec(String(f)); this.font = m ? +m[1] : 20; }
+  // monospaced V5 fonts are about half as wide as they are tall
+  getStringWidth(t) { return Math.round(__cstr(t).length * (this.font || 20) * 0.5); }
+  getStringHeight() { return this.font || 20; }
   drawPixel(x, y) { const c = this.ctx; if (!c) return; c.fillStyle = this.pen; c.fillRect(x, y, 1, 1); }
   drawLine(x1, y1, x2, y2) { const c = this.ctx; if (!c) return; c.strokeStyle = this.pen; c.lineWidth = this.penW; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); }
   drawRectangle(x, y, w, h, col) { const c = this.ctx; if (!c) return; c.fillStyle = colorToCss(col) || this.fill; if (c.fillStyle !== 'transparent') c.fillRect(x, y, w, h); c.strokeStyle = this.pen; c.lineWidth = this.penW; c.strokeRect(x + .5, y + .5, w, h); }
@@ -3481,7 +3722,7 @@ class VexController {
       };
     }
     this.Screen = {
-      print: (...a) => SIM.hooks.ctrlScreen && SIM.hooks.ctrlScreen('print', (typeof a[0] === 'string' && a.length > 1 && a[0].includes('%')) ? sprintf(...a) : a.map(fmtNum).join('')),
+      print: (...a) => SIM.hooks.ctrlScreen && SIM.hooks.ctrlScreen('print', ((typeof a[0] === 'string' || Array.isArray(a[0])) && a.length > 1 && __cstr(a[0]).includes('%')) ? sprintf(...a) : a.map(fmtNum).join('')),
       setCursor: (r, c) => SIM.hooks.ctrlScreen && SIM.hooks.ctrlScreen('cursor', r, c),
       clearScreen: () => SIM.hooks.ctrlScreen && SIM.hooks.ctrlScreen('clear'),
       clearLine: (r) => SIM.hooks.ctrlScreen && SIM.hooks.ctrlScreen('clearLine', r),
@@ -3915,6 +4156,47 @@ function makeRuntime(io) {
     },
     __LL: (file, line) => { const T = SIM.trace; if (!T) return; const key = file + ':' + line; T.hits[key] = (T.hits[key] || 0) + 1; T.lastHit[key] = performance.now(); },
     __copy, __mk, __as, __asv, __arrT, __class,
+    // sizes are approximate (every number counts 8), but sizeof(a) / sizeof(a[0]) gives the length
+    __sizeof: function sz(v) {
+      if (typeof v === 'string') return /^(char|bool|int8_t|uint8_t)$/.test(v) ? 1 : /^(short|int16_t|uint16_t)$/.test(v) ? 2 : v.length <= 1 ? 1 : 8;
+      if (Array.isArray(v)) return v.reduce((a, x) => a + sz(x), 0) || 8 * v.length;
+      if (typeof v === 'function' && v.__fields) return 8 * v.__fields.length;
+      if (v && typeof v === 'object') return Object.keys(v).reduce((a, k) => a + sz(v[k]), 0) || 8;
+      return typeof v === 'boolean' ? 1 : 8;
+    },
+    __sortn: async (a, n, cmp) => {   // std::sort on the first n items, with an optional compare function
+      if (!Array.isArray(a)) return; n = Math.min(a.length, n == null ? Infinity : n);
+      const part = a.slice(0, n);
+      if (!cmp) part.sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+      else for (let k = 1; k < part.length; k++) { const x = part[k]; let j = k - 1; while (j >= 0 && await cmp(x, part[j])) { part[j + 1] = part[j]; j--; } part[j + 1] = x; }
+      for (let k = 0; k < n; k++) a[k] = part[k];
+    },
+    // C strings and memory
+    snprintf: (buf, n, fmt, ...a) => { const t = sprintf(fmt, ...a); __fill(buf, t, n); return t.length; },
+    sprintf_s: (buf, n, fmt, ...a) => { const t = sprintf(fmt, ...a); __fill(buf, t, n); return t.length; },
+    vsnprintf: (buf, n, fmt, ap) => { const t = sprintf(fmt, ...(ap || [])); __fill(buf, t, n); return t.length; },
+    vsprintf: (buf, fmt, ap) => { const t = sprintf(fmt, ...(ap || [])); __fill(buf, t); return t.length; },
+    vprintf: (fmt, ap) => { io.print(sprintf(fmt, ...(ap || []))); return 0; },
+    va_start: () => { }, va_end: () => { }, va_copy: () => { },
+    strcpy: (d, s) => { __fill(d, __cstr(s)); return d; }, strncpy: (d, s, n) => { __fill(d, __cstr(s), n + 1); return d; },
+    strcat: (d, s) => { __fill(d, __cstr(d) + __cstr(s)); return d; }, strncat: (d, s, n) => { __fill(d, __cstr(d) + __cstr(s).slice(0, n)); return d; },
+    strlen: (s) => __cstr(s).length,
+    strcmp: (a, b) => { a = __cstr(a); b = __cstr(b); return a < b ? -1 : a > b ? 1 : 0; },
+    strncmp: (a, b, n) => { a = __cstr(a).slice(0, n); b = __cstr(b).slice(0, n); return a < b ? -1 : a > b ? 1 : 0; },
+    strstr: (a, b) => { a = __cstr(a); const k = a.indexOf(__cstr(b)); return k < 0 ? null : a.slice(k); },
+    strchr: (a, c) => { a = __cstr(a); const k = a.indexOf(typeof c === 'number' ? String.fromCharCode(c) : c); return k < 0 ? null : a.slice(k); },
+    memset: (d, v, n) => { if (Array.isArray(d)) d.fill(v, 0, n == null ? d.length : Math.min(d.length, n)); else if (d && typeof d === 'object') for (const k of Object.keys(d)) if (typeof d[k] === 'number' || typeof d[k] === 'boolean') d[k] = typeof d[k] === 'boolean' ? !!v : v; return d; },
+    memcpy: (d, s, n) => { if (Array.isArray(d) && Array.isArray(s)) for (let k = 0; k < Math.min(s.length, d.length); k++) d[k] = s[k]; else if (d && s && typeof d === 'object') Object.assign(d, __copy(s)); return d; },
+    malloc: (n) => Array(Math.max(0, n | 0)).fill(0), calloc: (a, b) => Array(Math.max(0, (a * b) | 0)).fill(0), free: () => { },
+    fputs: (t) => { io.print(__cstr(t)); return 0; }, puts: (t) => { io.print(__cstr(t) + '\n'); return 0; }, fflush: () => 0, stdout: 1, stderr: 2,
+    lround: Math.round, llround: Math.round, lrint: Math.round,
+    __DATE__: new Date().toDateString().slice(4).replace(/^(\w+) 0?(\d+) /, (m, a, b) => `${a} ${b.padStart(2)} `), __TIME__: new Date().toTimeString().slice(0, 8),
+    // the V5 SDK calls a few advanced programs make directly
+    vexCompetitionStatus: () => (SIM.prog && SIM.prog.phase === 'auto' ? 2 : 0) | (SIM.prog && SIM.prog.cbRegisteredAt != null ? 4 : 0),
+    V5_COMP_BIT_EBL: 1, V5_COMP_BIT_MODE: 2, V5_COMP_BIT_COMP: 4, V5_COMP_BIT_GAME: 8,
+    vexControllerConnectionStatusGet: () => 1, kControllerMaster: 0, kControllerPartner: 1, kV5ControllerOffline: 0, kV5ControllerTethered: 1, kV5ControllerVexnet: 2,
+    vexControllerGet: (c, what) => (what === 'BatteryCapacity' ? 100 : 0), BatteryCapacity: 'BatteryCapacity', BatteryLevel: 'BatteryCapacity',
+    vexSystemVersion: () => 0x01020000, vexSystemTimeGet: () => Math.round(SIM.t), vexSystemHighResTimeGet: () => Math.round(SIM.t * 1000),
     __int: (v) => typeof v === 'number' ? Math.trunc(v) : v,
     __arr: (...dims) => { const mk = (d) => d >= dims.length - 1 ? Array(dims[d] | 0).fill(0) : Array.from({ length: dims[d] | 0 }, () => mk(d + 1)); return mk(0); },
     to_string: (v) => typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(6)) : String(v),
@@ -7058,6 +7340,9 @@ const RobotModels = (() => {
   let dirtySinceBuild = true;
   const savePrefs = () => save(LS.prefs, prefs);
   const exClosed = new Set(prefs.exClosed || []);   // folders folded in the file explorer
+  let lastBad = {}, lintKey = null, lastFull = null;                  // error dots per file; what the last error check compiled
+  const OPEN_KEY = 'rrsim-open-tabs', openTabs = load(OPEN_KEY, {}) || {};   // open tabs per project
+  function saveOpen() { clearTimeout(saveOpen.t); saveOpen.t = setTimeout(() => save(OPEN_KEY, openTabs), 300); }
   if (prefs.explorer === undefined) prefs.explorer = window.innerWidth > 900;
   if (prefs.emptyField && !prefs.field) prefs.field = 'empty';     // older saved setting
   delete prefs.emptyField;
@@ -7138,15 +7423,19 @@ const RobotModels = (() => {
   }
   // Files: an explorer on the left lists every file (folders you can fold), and the tabs above the
   // editor show only the files you have open, like VS Code. Closing a tab doesn't delete the file.
-  function openList() { const p = currentProject(); if (!Array.isArray(p.open)) p.open = []; p.open = p.open.filter(n => docs[n]); return p.open; }
+  function openList() {
+    const id = currentId, p = currentProject(); if (!Array.isArray(openTabs[id])) openTabs[id] = [];
+    if (p) openTabs[id] = openTabs[id].filter(n => p.files.some(f => f.name === n));   // files deleted elsewhere drop out
+    return openTabs[id];
+  }
   function switchFile(name) {
     if (!docs[name]) return;
-    const ol = openList(); if (!ol.includes(name)) { ol.push(name); persistSoon(); }
+    const ol = openList(); if (!ol.includes(name)) { ol.push(name); saveOpen(); }
     activeFile = name; editor.swapDoc(docs[name]); renderTabs(); editor.performLint && editor.performLint(); editor.focus();
   }
   function closeTab(name) {
     const ol = openList(), k = ol.indexOf(name); if (k < 0 || ol.length <= 1) return;
-    ol.splice(k, 1); persistSoon();
+    ol.splice(k, 1); saveOpen();
     if (activeFile === name) switchFile(ol[Math.min(k, ol.length - 1)]); else renderTabs();
   }
   async function deleteFile(f) {
@@ -7159,7 +7448,7 @@ const RobotModels = (() => {
   async function renameFile(f) {
     const nn = await ask({ title: 'Rename file', input: f.name, ok: 'Rename' });
     if (!nn || nn === f.name || docs[nn]) return;
-    const ol = openList(), k = ol.indexOf(f.name); if (k >= 0) ol[k] = nn;
+    const ol = openList(), k = ol.indexOf(f.name); if (k >= 0) { ol[k] = nn; saveOpen(); }
     docs[nn] = docs[f.name]; delete docs[f.name];
     if (activeFile === f.name) activeFile = nn;
     f.name = nn; persist(); renderTabs(); runLint();
@@ -7204,6 +7493,12 @@ const RobotModels = (() => {
       const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); savePrefs(); editor.refresh(); };
       addEventListener('pointermove', mv); addEventListener('pointerup', up);
     };
+    el.onpointerdown = (e) => {   // open files and fold folders on press, not release (feels instant)
+      if (e.button !== 0 || e.target.closest('button') || e.target.closest('.exResize')) return;
+      const row = e.target.closest('.exRow'); if (!row) return;
+      if (row.dataset.dir) { const d = row.dataset.dir; exClosed.has(d) ? exClosed.delete(d) : exClosed.add(d); prefs.exClosed = [...exClosed]; renderExplorer(lastBad); setTimeout(savePrefs, 0); }
+      else if (row.dataset.file && row.dataset.file !== activeFile) switchFile(row.dataset.file);
+    };
     el.onclick = (e) => {
       const b = e.target.closest('button'), row = e.target.closest('.exRow');
       const byName = (n) => p.files.find(f => f.name === n);
@@ -7211,24 +7506,23 @@ const RobotModels = (() => {
       if (b && b.dataset.new !== undefined) return newFile(b.dataset.new);
       if (b && b.dataset.ren) return renameFile(byName(b.dataset.ren));
       if (b && b.dataset.del) return deleteFile(byName(b.dataset.del));
-      if (row && row.dataset.dir) { const d = row.dataset.dir; exClosed.has(d) ? exClosed.delete(d) : exClosed.add(d); prefs.exClosed = [...exClosed]; savePrefs(); return renderTabs(); }
-      if (row && row.dataset.file) switchFile(row.dataset.file);
     };
     el.ondblclick = (e) => { const row = e.target.closest('.exFile'); if (row && !e.target.closest('button')) renameFile(p.files.find(f => f.name === row.dataset.file)); };
   }
   function renderTabs() {
     const p = currentProject(); const wrap = $('#fileTabs'); wrap.innerHTML = '';
     const bad = {}; if (lastCompile) for (const d of lastCompile.diags) bad[d.file] = bad[d.file] === 'error' ? 'error' : d.sev;
-    renderExplorer(bad);
+    lastBad = bad; renderExplorer(bad);
     if (!prefs.explorer) { const tg = document.createElement('button'); tg.className = 'edTool exToggle'; tg.title = 'Show all your files'; tg.textContent = '☰ Files'; tg.onclick = () => setExplorer(true); wrap.appendChild(tg); }
     const ol = openList(); if (activeFile && !ol.includes(activeFile)) ol.push(activeFile);
     for (const name of ol) {
-      const f = p.files.find(x => x.name === name); if (!f) continue;
+      const f = p.files.find(x => x.name === name); if (!f || !docs[name]) continue;
       const t = document.createElement('div'); t.className = 'tab' + (f.name === activeFile ? ' active' : ''); t.title = f.name;
       // two files with the same name (src/a.cpp, test/a.cpp): show the folder too
       const short = f.name.split('/').pop(), same = ol.filter(n => n.split('/').pop() === short).length > 1;
       t.innerHTML = `${bad[f.name] ? `<span class="dot ${bad[f.name] === 'error' ? 'err' : 'warn'}"></span>` : ''}<span>${esc(short)}</span>${same ? `<span class="tabDir">${esc(f.name.split('/').slice(0, -1).join('/'))}</span>` : ''}` + (ol.length > 1 ? `<button class="x" title="Close (the file stays in the list)">✕</button>` : '');
-      t.onclick = (e) => { if (e.target.classList.contains('x')) return closeTab(f.name); switchFile(f.name); };
+      t.onpointerdown = (e) => { if (e.button === 0 && !e.target.classList.contains('x') && f.name !== activeFile) switchFile(f.name); };
+      t.onclick = (e) => { if (e.target.classList.contains('x')) closeTab(f.name); };
       t.onauxclick = (e) => { if (e.button === 1) closeTab(f.name); };
       t.ondblclick = (e) => { if (!e.target.classList.contains('x')) renameFile(f); };
       wrap.appendChild(t);
@@ -7308,9 +7602,29 @@ const RobotModels = (() => {
   function currentFiles() { const p = currentProject(); return p.files.map(f => ({ name: f.name, content: docs[f.name] ? docs[f.name].getValue() : f.content })); }
 
   // ----------------------------------------------------------- lint/build
-  function runLint() {
+  // Error checking. While you type, only the open file is checked (fast even in big projects), using
+  // what the last full check learned about the other files. Build / Run, opening a project and adding,
+  // renaming or deleting files check every file. Results are reused when no code changed.
+  function runLint(full) {
     if (!currentProject()) return null;
-    try { lastCompile = Compiler.compile(currentFiles(), API); } catch (e) { console.error(e); lastCompile = { diags: [{ file: activeFile, line: 1, col: 0, sev: 'error', msg: 'internal compiler error: ' + e.message }], varTypes: {}, declared: new Set() }; }
+    const files = currentFiles(), names = files.map(f => f.name).join('\u0001');
+    const key = files.map(f => f.name + '\u0000' + f.content).join('\u0001');
+    if (key === lintKey && lastCompile && (!full || lastCompile === lastFull)) { renderProblems(); return lastCompile; }
+    const fail = (e) => { console.error(e); return { diags: [{ file: activeFile, line: 1, col: 0, sev: 'error', msg: 'internal compiler error: ' + e.message }], varTypes: {}, declared: new Set() }; };
+    if (!full && lastFull && lastFull.names === names && lastFull.shared && activeFile) {
+      // only the open file changed (the others are as the last full check saw them): check just it
+      if (files.every(f => f.name === activeFile || lastFull.contents[f.name] === f.content)) {
+        let one; try { one = Compiler.compile(files, API, { only: activeFile, prev: lastFull }); } catch (e) { one = fail(e); }
+        lintKey = key;
+        lastCompile = Object.assign({}, lastFull, { diags: lastFull.diags.filter(d => d.file !== activeFile).concat(one.diags), partial: true });
+        renderProblems(); renderTabs();
+        return lastCompile;
+      }
+    }
+    lintKey = key;
+    try { lastFull = Compiler.compile(files, API); } catch (e) { lastFull = fail(e); }
+    lastFull.names = names; lastFull.contents = Object.fromEntries(files.map(f => [f.name, f.content]));
+    lastCompile = lastFull;
     renderProblems(); renderTabs();
     return lastCompile;
   }
@@ -7345,7 +7659,7 @@ const RobotModels = (() => {
     const p = currentProject();
     const files = currentFiles();
     if (!quiet) { showBottom('output'); clearLog(); log('info', `Building "${p.name}"  ·  ${Templates.LIST.find(t => t.id === p.template)?.name || ''}`); files.filter(f => /\.(c|cc|cpp)$/.test(f.name)).forEach(f => log('info', `  compiling ${f.name}`)); }
-    const c = runLint();
+    const c = runLint(true);
     const errs = c.diags.filter(d => d.sev === 'error'), warns = c.diags.filter(d => d.sev === 'warning');
     for (const d of c.diags) log(d.sev, `${d.file}:${d.line}:${d.col + 1}: ${d.sev}: ${d.msg}`, () => gotoLine(d.file, d.line, d.col));
     let fn = null;
