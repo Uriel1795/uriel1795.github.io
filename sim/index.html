@@ -5447,6 +5447,21 @@ const View3D = (() => {
     const shapeKey = () => { const p = SIM.preset; return JSON.stringify([p.toggleArm || null, p.intake, p.intakeSide, p.intakeWidth, p.claw, p.clawSide, p.wiring || null, p.parts || null, p.motorsPerSide, p.cartridge]); };
     // stand-ins for parts: drawn when the robot is drawn here, or when a student's model doesn't show them
     let partUpd = [], modelLive = [];
+    // an intake or claw mounted on a lift: what it holds goes up with the lift
+    let rideCache = { key: null, map: {} };
+    function mechLift(kind) {
+      const p = SIM.preset, k = (deps.robotModelKey ? deps.robotModelKey(p) : '') + JSON.stringify([p.wiring || null, p.parts || null, p.modelTags || null]);
+      if (rideCache.key !== k) rideCache = { key: k, map: {} };
+      if (kind in rideCache.map) return rideCache.map[kind];
+      let id = (p.wiring || {})[kind + 'Rides'] || '';
+      if (!id && p.model && p.modelTags && typeof RobotModels !== 'undefined') {
+        const info = RobotModels.pieces(p);
+        if (info) for (const q of info.list) if (RobotModels.linkOf(p, q) === kind) { const rd = RobotModels.ridesOf(p, q); if (rd) { id = rd; break; } }
+      }
+      return rideCache.map[kind] = (p.parts || []).find(q => q.id === id && q.kind === 'lift') || null;
+    }
+    // how far (metres) the lift carrying this mechanism has risen
+    function heldRise(kind) { const pt = mechLift(kind); if (!pt) return 0; const h = liftHeights(SIM.preset, pt); return Math.max(0, liftTopHeight(SIM.preset, pt) - h.down) / 1000; }
     // tagged pieces of a student's model: what turns them and what lights them up
     function linkMotor(link) {
       const r = SIM.roles || {};
@@ -5726,7 +5741,7 @@ const View3D = (() => {
         const sz = st.r * M * 3.2; b.scale.set(sz, 1, sz); b.position.copy(P(st.x, st.y, 0.0015)); b._seen = frameNo;
       }
       stackBlobs.forEach((b, st) => { if (b._seen !== frameNo) { elGroup.remove(b); stackBlobs.delete(st); } });
-      r.held.forEach((it) => { const m = itemMesh(it); const l = heldLocal(r, it), w = toWorld(r, l.x, l.y); m.position.copy(P(w.x, w.y, wr + 0.05)); m.rotation.set(0, 0, 0); });
+      r.held.forEach((it) => { const m = itemMesh(it); const l = heldLocal(r, it), w = toWorld(r, l.x, l.y); m.position.copy(P(w.x, w.y, wr + 0.05 + heldRise(it.by))); m.rotation.set(0, 0, 0); });
       for (const gl of fld.goals) placeStack(gl.stack, gl.x, gl.y, gl.h * M, gl.stack[0] && gl.stack[0].kind === 'pin');
       itemMeshes.forEach((m, it) => { if (m._seen !== frameNo) { elGroup.remove(m); itemMeshes.delete(it); } });
       // trail
@@ -5749,7 +5764,7 @@ const View3D = (() => {
     function setVisible(v) { visible = v; canvas.style.display = v ? 'block' : 'none'; }
     setCamera('orbit');
     loadCAD();
-    return { update, resize, setCamera, setScenery, setVisible, SCENERY_NAMES: Object.fromEntries(Object.entries(SCENERY).map(([k, v]) => [k, v.name])), canvas, get mode() { return camMode; }, get renderCost() { return renderCost; }, get modelLive() { return modelLive; } };
+    return { update, resize, setCamera, setScenery, setVisible, SCENERY_NAMES: Object.fromEntries(Object.entries(SCENERY).map(([k, v]) => [k, v.name])), canvas, get mode() { return camMode; }, get renderCost() { return renderCost; }, get modelLive() { return modelLive; }, heldRise: (k) => heldRise(k) };
   }
   return { ensureThree, create };
 })();
@@ -8340,6 +8355,7 @@ const RobotModels = (() => {
     const motorRows = (get, attr) => `<div class="rrow sub"><label>Motor</label><select ${attr('motor')} ${ro}>${opt(get('motor') || '11', MOTOR_OPTS)}</select></div>
         ${get('motor') === '5.5' ? '' : `<div class="rrow sub"><label>Cartridge</label><select ${attr('cart')} ${ro}>${opt(get('cart') || 200, CART_OPTS)}</select></div>`}`;
     const liftOpts = parts.filter(q => q.kind === 'lift');
+    const liftOptions = () => liftOpts.map(l => [l.id, 'Rides on ' + (l.name || 'Lift') + ' (what it holds goes up too)']);
     const partCard = (pt, i) => {
       const a = (k) => `data-pi="${i}" data-pk="${k}"`, g = (k) => pt[k];
       const T = SENSOR_TYPES[pt.sensor] || SENSOR_TYPES.distance;
@@ -8442,9 +8458,9 @@ const RobotModels = (() => {
         <div class="rrow"><label>Intake</label><input type="checkbox" data-k="intake" ${p.intake ? 'checked' : ''} ${ro}></div>
         ${p.intake ? `<div class="rrow sub"><label>Motor ports</label>${wtxt('intake', 'a motor named Intake / Roller')}</div>
           ${parsePorts(W.intake).length ? motorRows((k) => W['intake' + k[0].toUpperCase() + k.slice(1)], (k) => `data-w="intake${k[0].toUpperCase() + k.slice(1)}"`) : ''}
-          ${mechRows('intake')}${inModel('data-w="intakeInModel"', W.intakeInModel, 'Intake is in my 3D model', 'it')}` : ''}
+          ${mechRows('intake')}${liftOptions().length ? `<div class="rrow sub"><label>Mounted on</label><select data-w="intakeRides" ${ro}>${opt(W.intakeRides || '', [['', 'The robot'], ...liftOptions()])}</select></div>` : ''}${inModel('data-w="intakeInModel"', W.intakeInModel, 'Intake is in my 3D model', 'it')}` : ''}
         <div class="rrow"><label>Claw (pneumatic)</label><input type="checkbox" data-k="claw" ${p.claw ? 'checked' : ''} ${ro}></div>
-        ${p.claw ? `<div class="rrow sub"><label>3-wire port</label><select data-w="claw" ${ro}>${opt(W.claw || '', [['', 'A digital out named Claw / Clamp…'], ...ADI_OPTS.slice(1)])}</select></div>${mechRows('claw')}${inModel('data-w="clawInModel"', W.clawInModel, 'Claw is in my 3D model', 'it')}` : ''}
+        ${p.claw ? `<div class="rrow sub"><label>3-wire port</label><select data-w="claw" ${ro}>${opt(W.claw || '', [['', 'A digital out named Claw / Clamp…'], ...ADI_OPTS.slice(1)])}</select></div>${mechRows('claw')}${liftOptions().length ? `<div class="rrow sub"><label>Mounted on</label><select data-w="clawRides" ${ro}>${opt(W.clawRides || '', [['', 'The robot'], ...liftOptions()])}</select></div>` : ''}${inModel('data-w="clawInModel"', W.clawInModel, 'Claw is in my 3D model', 'it')}` : ''}
         <div class="rrow"><label>Holds at most</label><span class="note">1 Pin + 1 Cup in total (rule SG6)</span></div>
         <div class="note" style="grid-column:1/3">A mechanism only takes a Pin or Cup that is inside its opening and touching that side of the robot: the intake while it spins in, the claw as it closes. Spinning the intake out or opening the claw puts down what that mechanism holds, onto a Goal if one is right there.</div>
       </fieldset>
