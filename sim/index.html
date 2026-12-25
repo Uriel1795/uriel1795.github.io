@@ -2375,7 +2375,15 @@ function heldLocal(r, it) {
 }
 const itemName = (it) => it.kind === 'cup' ? `a cup (${it.clearUp ? 'clear' : 'gray'} side up)` : `a ${it.lo === it.hi ? it.lo : it.hi + '/' + it.lo} pin`;
 // SG6: a Robot may possess at most one Pin and one Cup
-function canTake(r, it) { return !r.held.some(h => h.kind === it.kind); }
+// The simulator lets a robot break it (so students can see what happens) and warns in the Terminal.
+function canTake(r, it) { return true; }
+function possessionWarning(r, it) {
+  const n = r.held.filter(h => h.kind === it.kind).length;
+  if (n < 2) return;
+  const what = it.kind === 'cup' ? 'Cup' : 'Pin';
+  SIM.hooks.event && SIM.hooks.event(`⚠ The robot is holding ${n} ${what}s. A robot may hold at most one Pin and one Cup at a time: this is an illegal move under rule <SG6>.`);
+  SIM.violations = (SIM.violations || 0) + 1;
+}
 function takeInto(r, m) {
   const F = SIM.field;
   for (const st of F.elements) {
@@ -2383,6 +2391,7 @@ function takeInto(r, m) {
     const top = st.items[st.items.length - 1];
     if (!mechHolds(m, top) || !canTake(r, top)) continue;
     st.items.pop(); delete top.lying; top.by = m.kind; r.held.push(top); r.lastPick = SIM.t;
+    possessionWarning(r, top);
     if (!st.items.length) F.elements.splice(F.elements.indexOf(st), 1); else st.r = Math.max(...st.items.map(itemR));
     SIM.hooks.event && SIM.hooks.event(`${m.kind === 'claw' ? 'Claw grabbed' : 'Intake picked up'} ${itemName(top)}`);
     return true;
@@ -2397,13 +2406,29 @@ function releaseFrom(r, m, all) {
     let goal = null;
     for (const g of F.goals) if (Math.hypot(at.x - g.x, at.y - g.y) < g.r + 40) goal = g;
     const list = mine(); let it;
-    if (goal) {
-      const top = goal.stack[goal.stack.length - 1];
+    const goalName = (g) => `the ${g.kind === 'tall' ? 'center' : g.kind === 'alliance' ? g.color + ' alliance' : 'neutral'} goal`;
+    const top = goal && goal.stack[goal.stack.length - 1];
+    if (goal && top && top.kind === 'pin') {
+      // A goal topped with a pin only takes a cup with a pin in it (the mechanism holding both): the cup goes over
+      // the pin on the goal and the pin sits in the cup. Anything else falls off onto the floor beside the goal.
+      const cup = list.find(h => h.kind === 'cup'), pin = list.find(h => h.kind === 'pin');
+      if (cup && pin) {
+        for (const h of [cup, pin]) { r.held.splice(r.held.indexOf(h), 1); delete h.by; goal.stack.push(h); }
+        SIM.hooks.event && SIM.hooks.event(`Placed a cup with ${itemName(pin)} in it on ${goalName(goal)}`);
+        continue;
+      }
+      it = list[list.length - 1]; r.held.splice(r.held.indexOf(it), 1); delete it.by; it.lying = it.kind === 'pin';
+      const dx = at.x - goal.x, dy = at.y - goal.y, d = Math.hypot(dx, dy) || 1, out = goal.r + itemR(it) + 6;
+      const fx = goal.x + dx / d * out, fy = goal.y + dy / d * out;
+      const near = F.elements.find(st => Math.hypot(st.x - fx, st.y - fy) < 45);
+      if (near) { near.items.push(it); near.r = Math.max(...near.items.map(itemR)); } else F.elements.push(makeStack(fx, fy, [it]));
+      SIM.hooks.event && SIM.hooks.event(`${itemName(it)[0].toUpperCase() + itemName(it).slice(1)} fell to the floor: ${goalName(goal)} has a pin on top, so it only takes a cup with a pin in it`);
+    } else if (goal) {
       const want = (!top || top.kind === 'cup') ? 'pin' : 'cup';      // pins nest into goals/cups, cups go over pins
       it = list.find(h => h.kind === want) || list[list.length - 1];
       r.held.splice(r.held.indexOf(it), 1); delete it.by;
       goal.stack.push(it);
-      SIM.hooks.event && SIM.hooks.event(`Placed ${itemName(it)} on the ${goal.kind === 'tall' ? 'center' : goal.kind === 'alliance' ? goal.color + ' alliance' : 'neutral'} goal`);
+      SIM.hooks.event && SIM.hooks.event(`Placed ${itemName(it)} on ${goalName(goal)}`);
     } else {
       it = list[list.length - 1]; r.held.splice(r.held.indexOf(it), 1); delete it.by;
       const near = F.elements.find(st => Math.hypot(st.x - at.x, st.y - at.y) < 45);
@@ -6742,7 +6767,7 @@ const RobotModels = (() => {
   SIM.hooks = {
     macro,
     brainCtx: () => brainCtx,
-    event: (m) => conSys(m, 'ev'),
+    event: (m) => conSys(m, /^⚠/.test(m) ? 'warn' : 'ev'),
     taskError: (e) => { if (e && e.isStop) return; runtimeError(e); },
     stopProgram: (why) => endProgram(why),
     ctrlScreen: (op, a, b) => {
