@@ -2807,7 +2807,7 @@ function armsOf(p) {
 const armPortOf = (a) => { const v = String(a.port == null ? '' : a.port).trim().toUpperCase(); return /^[A-H]$/.test(v) ? v : /^\d+$/.test(v) && +v >= 1 && +v <= 21 ? String(+v) : ''; };
 const SENSOR_TYPES = {
   inertial: { name: 'Inertial', smart: true }, distance: { name: 'Distance', smart: true, mount: true }, optical: { name: 'Optical', smart: true, mount: true },
-  rotation: { name: 'Rotation', smart: true }, gps: { name: 'GPS', smart: true }, limit: { name: 'Limit switch', adi: true }, bumper: { name: 'Bumper', adi: true, mount: true },
+  rotation: { name: 'Rotation', smart: true }, gps: { name: 'GPS', smart: true }, aivision: { name: 'AI Vision', smart: true, mount: true }, limit: { name: 'Limit switch', adi: true }, bumper: { name: 'Bumper', adi: true, mount: true },
   pot: { name: 'Potentiometer', adi: true },
 };
 // 5.5 W motors: a fixed 200 rpm, half the power of an 11 W motor, so they take about twice as long to get up to speed
@@ -2892,7 +2892,7 @@ function sensorOnLift(port) {
 SIM.devices = []; SIM.roles = { L: [], R: [], intake: [], claw: null, fwdTracker: null, sideTracker: null, lift: {}, other: {} };
 function nameTokens(n) { return String(n).replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toLowerCase().split(/_+/).filter(Boolean); }
 // names that say a motor moves a mechanism, not the wheels: leftLift, rightToggle, LeftArm, rightWing…
-const MECH_WORDS = ['lift', 'arm', 'toggle', 'claw', 'clamp', 'grab', 'grip', 'wing', 'fly', 'cata', 'punch', 'shoot', 'launch', 'hang', 'climb', 'mogo', 'tilt', 'tray', 'elev', 'dr4b', 'fourbar', 'index', 'pivot', 'wrist', 'lady', 'hook', 'score', 'turret', 'slap', 'block', 'descore', 'pto', 'tower', 'stack', 'pusher', 'kicker', 'flap', 'wall', 'mech'];
+const MECH_WORDS = ['lift', 'arm', 'toggle', 'claw', 'clamp', 'grab', 'grip', 'wing', 'fly', 'cata', 'punch', 'shoot', 'launch', 'hang', 'climb', 'mogo', 'tilt', 'tray', 'elev', 'dr4b', 'fourbar', 'index', 'pivot', 'wrist', 'lady', 'hook', 'score', 'turret', 'slap', 'block', 'descore', 'pto', 'tower', 'stack', 'pusher', 'kicker', 'flap', 'wall', 'mech', 'cascade', 'casc', 'chain', 'slide', 'rail', 'carriage', 'roller', 'intake', 'conveyor', 'belt', 'sort', 'color', 'spin', 'winch', 'reel'];
 function isMechName(n) { return nameTokens(n).some(t => MECH_WORDS.some(w => t === w || t.startsWith(w)) && !/^(left|right|front|back)$/.test(t)); }
 function sideFromName(n) {
   const t = nameTokens(n);
@@ -3086,7 +3086,8 @@ function wiringReport() {
       if (list.length > p.motorsPerSide) warn.push(`Your code puts ${list.length} motors on the ${sd} side, but this robot only has ${p.motorsPerSide}.`);
     }
     // the right side is mounted mirrored: exactly one side must be reversed
-    const revs = (ports) => { const out = []; for (const d of SIM.devices) for (const m of motorRevOf(d.obj)) if (ports.includes(m.port)) out.push(m.rev); return out; };
+    const W0 = wiringOf(p), mounted = (port) => { const x = parsePorts(W0.left).concat(parsePorts(W0.right)).find(q => q.port === port); return !!(x && x.rev); };
+    const revs = (ports) => { const out = []; for (const d of SIM.devices) for (const m of motorRevOf(d.obj)) if (ports.includes(m.port)) out.push(m.rev !== mounted(m.port)); return out; };
     const lr = revs(r.L), rr = revs(r.R);
     const allSame = (a) => a.length && a.every(x => x === a[0]);
     if (allSame(lr) && allSame(rr) && lr[0] === rr[0]) warn.push(`${lr[0] ? 'Both drive sides are reversed' : 'Neither drive side is reversed'}. The motors on the left and right face opposite ways, so exactly one side has to be reversed — otherwise the robot spins in place when you tell it to drive straight.`);
@@ -3142,7 +3143,7 @@ function codeDevices() {
     else if (obj instanceof VexDigitalIn) add(adi, obj.port, { names: [name], type: 'in' });
     else {
       const t = obj instanceof VexInertial || obj instanceof ProsImu ? 'inertial' : obj instanceof VexDistance || obj instanceof ProsDistance ? 'distance' : obj instanceof VexOptical ? 'optical' : obj instanceof ProsOptical ? 'optical'
-        : obj instanceof VexRotation || obj instanceof ProsRotation ? 'rotation' : obj instanceof VexGps || obj instanceof ProsGps ? 'gps' : null;
+        : obj instanceof VexRotation || obj instanceof ProsRotation ? 'rotation' : obj instanceof VexGps || obj instanceof ProsGps ? 'gps' : obj instanceof VexAiVision || obj instanceof ProsAiVision ? 'aivision' : null;
       if (!t) continue;
       const port = obj instanceof ProsOptical ? obj.o.port : obj instanceof ProsRotation ? obj.r.port : obj.port;
       if (port) add(smart, +port, { names: [name], type: t });
@@ -3272,11 +3273,14 @@ function stepMotors(dt) {
     m.pos += m.vel * 6 * dt;
     m.temp += (Math.abs(m.vel) / m.maxRpm * 0.02 - (m.temp - 25) * 0.002) * dt * 10;
   }
-  // drive sides: motors on a side are geared together. right side is mounted mirrored.
+  // drive sides: motors on a side are geared together. right side is mounted mirrored. A motor written
+  // with a minus in the robot settings (-2) is mounted the other way round on its side.
+  const W = wiringOf(p), mountL = parsePorts(W.left), mountR = parsePorts(W.right);
+  const mountOf = (s, port) => { const x = (s === 'L' ? mountL : mountR).find(q => q.port === port); return x && x.rev ? -1 : 1; };
   for (const s of ['L', 'R']) {
     const arr = sides[s]; if (!arr.length) continue;
     const dir = s === 'L' ? 1 : -1;
-    let tgt = 0, tau = 0; for (const { tg } of arr) { tgt += tg.rpm * dir; tau += tg.tau; }
+    let tgt = 0, tau = 0; for (const { m, tg } of arr) { tgt += tg.rpm * dir * mountOf(s, m.port); tau += tg.tau; }
     // braking (brake / hold) shorts the motor windings and stops a drive much faster than the motors can
     // speed it up, so the robot's inertia counts for less while every motor on the side is braking
     const braking = arr.every(({ tg }) => tg.brake);
@@ -3288,7 +3292,7 @@ function stepMotors(dt) {
     const a = 1 - Math.exp(-dt / tau);
     r[key] += (tgt - r[key]) * a;
     for (const { m } of arr) {
-      m.vel = r[key] * dir; m.pos += m.vel * 6 * dt;
+      m.vel = r[key] * dir * mountOf(s, m.port); m.pos += m.vel * 6 * dt;
       m.temp += (Math.abs(m.vel) / m.maxRpm * 0.03 - (m.temp - 25) * 0.002) * dt * 10;
     }
   }
@@ -4192,6 +4196,112 @@ class ProsController {
   rumble(p) { SIM.hooks.event && SIM.hooks.event(`Controller rumble "${p}"`); return 1; }
   is_connected() { return 1; } get_battery_level() { return 90; }
 }
+
+// ---------------------------------------------------------- AprilTags on the goals + AI Vision Sensor
+// Every goal carries its AprilTag (family Circle21h7, the one the AI Vision Sensor reads) on all four flat
+// sides. Sizes from the Override manual's goal drawing (Appendix A): the black square is about 28 mm, its
+// center 37.8 mm up on Alliance Goals, about 103 mm on short goals and 179 mm on the Tall Goal. Each sits in a
+// nearly upright pocket about 49 mm from the goal's center (measured on VEX's field CAD). The Tall Goal is tag 0.
+// IDs from the manual's "AprilTag Numbering/Locations" drawing (Appendix A): each half of the field uses 1-4,
+// mirrored through the center, so two goals share each ID.
+const TAG_CODES = ["...101....0000000..0111110.001011100001111101101010101.0111110..0000000....000...", "...001....0000000..0111110.101001100001001101101000101.0111110..0000000....011...", "...100....0000000..0111110.101110101001010100101111100.0111110..0000000....110...", "...000....0000000..0111110.101001101101000100101100100.0111110..0000000....101...", "...011....0000000..0111110.101010101001110100001001101.0111110..0000000....011...", "...111....0000000..0111110.001000101101001100001010101.0111110..0000000....001...", "...010....0000000..0111110.001111101101010100001100101.0111110..0000000....010...", "...101....0000000..0111110.101100101001101101101111100.0111110..0000000....011...", "...001....0000000..0111110.001011101101110101101001100.0111110..0000000....001...", "...111....0000000..0111110.001111101101010101001010101.0111110..0000000....111...", "...011....0000000..0111110.001101101101101101001100101.0111110..0000000....101...", "...001....0000000..0111110.101110100101101100101100101.0111110..0000000....110...", "...101....0000000..0111110.001101100001110100001000101.0111110..0000000....100...", "...100....0000000..0111110.001000100101101101001110101.0111110..0000000....011...", "...110....0000000..0111110.101011101101010100101001100.0111110..0000000....011...", "...011....0000000..0111110.001000100101000100101100100.0111110..0000000....010...", "...001....0000000..0111110.001100100101100100001011101.0111110..0000000....001...", "...111....0000000..0111110.001110101001011100001101101.0111110..0000000....100...", "...000....0000000..0111110.001110100001010101101101100.0111110..0000000....001...", "...001....0000000..0111110.101110100101110101101011101.0111110..0000000....010...", "...110....0000000..0111110.101010101001111101101000101.0111110..0000000....100...", "...001....0000000..0111110.001001100101010100001110101.0111110..0000000....111...", "...000....0000000..0111110.001010101101000100101111101.0111110..0000000....001...", "...100....0000000..0111110.101001101101001101001011101.0111110..0000000....010...", "...000....0000000..0111110.001001100101101100001010100.0111110..0000000....110...", "...101....0000000..0111110.101110101101110101001101101.0111110..0000000....101...", "...011....0000000..0111110.001100100101001101101010101.0111110..0000000....111...", "...011....0000000..0111110.101101101101100101101010100.0111110..0000000....001...", "...011....0000000..0111110.001001101101011100101000100.0111110..0000000....100...", "...000....0000000..0111110.001010100101101101101011100.0111110..0000000....101...", "...010....0000000..0111110.001100100101010100101011100.0111110..0000000....011...", "...011....0000000..0111110.001101100001010101001010100.0111110..0000000....000...", "...100....0000000..0111110.001100101001111101001000101.0111110..0000000....001...", "...101....0000000..0111110.101101100001100101001110101.0111110..0000000....010...", "...010....0000000..0111110.001101101001010101101101101.0111110..0000000....100...", "...010....0000000..0111110.101000101001001100101101101.0111110..0000000....000...", "...000....0000000..0111110.101011100101011101101000100.0111110..0000000....110...", "...111....0000000..0111110.001100101001110101101011100.0111110..0000000....100..."];   // 9x9 cells per tag: 0 black, 1 white, . outside the tag
+const TAG_SIZE = 28, TAG_TILT = 4 * Math.PI / 180;
+const TAG_MOUNT = { tall: { z: 179, off: 49.5 }, short: { z: 102.6, off: 49.5 }, alliance: { z: 37.8, off: 49.5 } };
+const TAG_BY_GOAL = { '0,0': 0, '-1196,598': 1, '1196,-598': 1, '-1196,-598': 2, '1196,598': 2, '-598,-1196': 3, '598,1196': 3, '-598,1196': 4, '598,-1196': 4 };
+function goalTagId(g) { const id = TAG_BY_GOAL[Math.round(g.x) + ',' + Math.round(g.y)]; return id === undefined ? (g.kind === 'tall' ? 0 : -1) : id; }
+let tagCache = null;
+function fieldTags() {
+  const goals = (SIM.field && SIM.field.goals) || [];
+  if (tagCache && tagCache.goals === goals && tagCache.n === goals.length) return tagCache.tags;
+  const tags = [];
+  for (const g of goals) {
+    const M = TAG_MOUNT[g.kind] || TAG_MOUNT.short, id = goalTagId(g, goals);
+    for (const [nx, ny, face] of [[0, -1, 'S'], [1, 0, 'E'], [0, 1, 'N'], [-1, 0, 'W']]) {
+      const c = Math.cos(TAG_TILT), sn = Math.sin(TAG_TILT);
+      tags.push({ id, goal: g, face, x: g.x + nx * (M.off + 1), y: g.y + ny * (M.off + 1), z: M.z,
+        n: [nx * c, ny * c, sn], up: [-nx * sn, -ny * sn, c], right: [-ny, nx, 0] });
+    }
+  }
+  tagCache = { goals, n: goals.length, tags };
+  return tags;
+}
+// the camera of an AI Vision Sensor on this port: where it is on the robot (robot settings), else the front, 10" up
+function aiCamera(port) {
+  const r = SIM.robot, pt = partByPort(port, ['sensor']);
+  const side = (pt && pt.sensor === 'aivision' && pt.side) || 'front';
+  const hIn = pt && pt.height !== undefined && pt.height !== '' ? +pt.height : 10, tilt = (pt && +pt.tilt || 0) * Math.PI / 180;
+  const [lx, ly] = MECH_DIR[side] || MECH_DIR.front;
+  const at = toWorld(r, lx * r.W / 2, ly * r.L / 2), tip = toWorld(r, lx * (r.W / 2 + 100), ly * (r.L / 2 + 100));
+  let dx = tip.x - at.x, dy = tip.y - at.y; const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
+  const f = [dx * Math.cos(tilt), dy * Math.cos(tilt), Math.sin(tilt)], right = [dy, -dx, 0];
+  const up = [right[1] * f[2] - right[2] * f[1], right[2] * f[0] - right[0] * f[2], right[0] * f[1] - right[1] * f[0]];
+  return { x: at.x, y: at.y, z: hIn * 25.4, f, right, up, side };
+}
+const AI_W = 320, AI_H = 240, AI_FX = 160 / Math.tan(37 * Math.PI / 180), AI_FY = 120 / Math.tan(31.5 * Math.PI / 180);
+// the AprilTags this camera sees right now: [{id, cx, cy, ox, oy, w, h, angle, corners, dist}] largest first
+function aiSeeTags(port) {
+  const cam = aiCamera(port), out = [], goals = (SIM.field && SIM.field.goals) || [];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const proj = (P) => { const d = [P[0] - cam.x, P[1] - cam.y, P[2] - cam.z], zc = dot(d, cam.f); if (zc < 30) return null; return [AI_W / 2 + AI_FX * dot(d, cam.right) / zc, AI_H / 2 - AI_FY * dot(d, cam.up) / zc]; };
+  for (const t of fieldTags()) {
+    const v = [cam.x - t.x, cam.y - t.y, cam.z - t.z], dist = Math.hypot(...v);
+    if (dist > 2500 || dot(v, t.n) / dist < Math.cos(70 * Math.PI / 180)) continue;   // too far, or seen too edge-on
+    // another goal in the way?
+    let blocked = false;
+    for (const g of goals) {
+      if (g === t.goal) continue;
+      const ax = t.x - cam.x, ay = t.y - cam.y, L2 = ax * ax + ay * ay || 1;
+      const u = Math.max(0, Math.min(1, ((g.x - cam.x) * ax + (g.y - cam.y) * ay) / L2));
+      if (Math.hypot(cam.x + ax * u - g.x, cam.y + ay * u - g.y) < 68 && cam.z + (t.z - cam.z) * u < g.h) { blocked = true; break; }
+    }
+    if (blocked) continue;
+    const s = TAG_SIZE / 2, C = (a, b) => [t.x + t.right[0] * a * s + t.up[0] * b * s, t.y + t.right[1] * a * s + t.up[1] * b * s, t.z + t.right[2] * a * s + t.up[2] * b * s];
+    const corners = [C(-1, 1), C(1, 1), C(1, -1), C(-1, -1)].map(proj);   // top-left, top-right, bottom-right, bottom-left
+    if (corners.some(q => !q || q[0] < 0 || q[0] > AI_W || q[1] < 0 || q[1] > AI_H)) continue;   // the whole tag must be in the picture
+    const xs = corners.map(q => q[0]), ys = corners.map(q => q[1]);
+    const ox = Math.min(...xs), oy = Math.min(...ys), w = Math.max(...xs) - ox, h = Math.max(...ys) - oy;
+    if (w < 6 || h < 6) continue;   // too small to read
+    let angle = Math.atan2(corners[1][1] - corners[0][1], corners[1][0] - corners[0][0]) * 180 / Math.PI; if (angle < 0) angle += 360;
+    out.push({ id: t.id, cx: ox + w / 2, cy: oy + h / 2, ox, oy, w, h, angle, corners, dist, face: t.face });
+  }
+  return out.sort((a, b) => b.w - a.w);
+}
+const aiBlank = () => ({ exists: false, id: 0, centerX: 0, centerY: 0, originX: 0, originY: 0, width: 0, height: 0, angle: 0, score: 0, type: 0 });
+class VexAiVision {   // vex::aivision
+  constructor(port) { this.port = Math.abs(+port || 0); this.objects = Array.from({ length: 24 }, aiBlank); this.objectCount = 0; this.largestObject = aiBlank(); this._tags = true; }
+  takeSnapshot(sig, count = 8) {
+    count = Math.max(1, Math.min(24, count | 0 || 8));
+    const want = sig && sig.__ai;
+    const seen = (want === 'tags' || (want === 'tag' && true)) && this._tags ? aiSeeTags(this.port).filter(t => want !== 'tag' || t.id === sig.id) : [];
+    this.objects = Array.from({ length: 24 }, aiBlank);
+    seen.slice(0, count).forEach((t, k) => { this.objects[k] = { exists: true, id: t.id, centerX: Math.round(t.cx), centerY: Math.round(t.cy), originX: Math.round(t.ox), originY: Math.round(t.oy), width: Math.max(1, Math.round(t.w)), height: Math.max(1, Math.round(t.h)), angle: Math.round(t.angle * 10) / 10, score: 100, type: 8, tag: { x: t.corners.map(q => Math.round(q[0])), y: t.corners.map(q => Math.round(q[1])) } }; });
+    this.objectCount = Math.min(seen.length, count);
+    this.largestObject = this.objectCount ? this.objects[0] : aiBlank();
+    return this.objectCount;
+  }
+  installed() { return 1; } isConnected() { return true; } timestamp() { return Math.round(SIM.t); }
+  tagDetection(on) { this._tags = on !== false; } modelDetection() { } colorDetection() { } startAwb() { } set() { }
+}
+VexAiVision.ALL_TAGS = { __ai: 'tags' }; VexAiVision.ALL_AIOBJS = { __ai: 'objs' }; VexAiVision.ALL_COLORS = { __ai: 'colors' }; VexAiVision.ALL_CODES = { __ai: 'codes' }; VexAiVision.ALL_OBJECTS = { __ai: 'objs' };
+for (let k = 0; k <= 37; k++) VexAiVision['TAG' + k] = { __ai: 'tag', id: k };
+class AiColorDesc { constructor(index, r, g, b, hangle, hdsat) { Object.assign(this, { index, r, g, b, hangle, hdsat, __ai: 'colors' }); } }
+class AiCodeDesc { constructor(...sigs) { this.sigs = sigs; this.__ai = 'codes'; } }
+VexAiVision.colordesc = AiColorDesc; VexAiVision.codedesc = AiCodeDesc;
+// pros::AIVision
+const PROS_AI_DETECT = { color: 1, code: 2, object: 4, tag: 8 }, PROS_AI_MODE = { tags: 1, colors: 2, objects: 4, color_merge: 16, all: 23 };
+class ProsAiVision {
+  constructor(port) { this.port = Math.abs(+port || 0); this._mode = PROS_AI_MODE.all; this._seen = []; this._at = -1; }
+  _snap() { if (this._at !== SIM.t) { this._seen = this._mode & PROS_AI_MODE.tags ? aiSeeTags(this.port) : []; this._at = SIM.t; } return this._seen; }
+  get_object_count() { return this._snap().length; }
+  get_object(i) {
+    const t = this._snap()[i | 0]; if (!t) return { type: 0, id: 0, object: { tag: { id: 0, x0: 0, y0: 0, x1: 0, y1: 0, x2: 0, y2: 0, x3: 0, y3: 0 } } };
+    const c = t.corners.map(q => q.map(Math.round));
+    return { type: PROS_AI_DETECT.tag, id: t.id, object: { tag: { id: t.id, x0: c[0][0], y0: c[0][1], x1: c[1][0], y1: c[1][1], x2: c[2][0], y2: c[2][1], x3: c[3][0], y3: c[3][1] } } };
+  }
+  get_all_objects() { return this._snap().map((t, k) => this.get_object(k)); }
+  enable_detection_types(m) { this._mode |= m; return 1; } disable_detection_types(m) { this._mode &= ~m; return 1; } set_detection_types(m) { this._mode = m; return 1; }
+  reset() { this._mode = PROS_AI_MODE.all; return 1; } is_type(o, t) { return !!o && o.type === t; } get_enabled_detection_types() { return this._mode; }
+}
 class ProsDistance { constructor(p) { this.port = Math.abs(p); } get() { const d = raycast(SIM.robot, 2000, sensorMount(this.port, 'distance', (SIM.preset && SIM.preset.distanceMount) || 'front')); return d >= 2000 ? 9999 : Math.round(d); } get_distance() { return this.get(); } get_confidence() { return 63; } get_object_size() { return 200; } get_object_velocity() { return 0; } }
 class ProsRotation { constructor(port, rev = false) { this.r = new VexRotation(Math.abs(port) - 1, rev || port < 0); } get_position() { return Math.round(this.r.position('deg') * 100); } get_angle() { return Math.round(this.r.angle('deg') * 100); } reset_position() { this.r.resetPosition(); return 1; } set_position(v) { this.r.setPosition(v / 100); return 1; } reset() { return this.reset_position(); } get_velocity() { return 0; } set_reversed(b) { this.r.setReversed(b); return 1; } }
 class ProsOptical { constructor(p) { this.o = new VexOptical(p - 1); } get_hue() { return this.o.hue(); } get_saturation() { return this.o.isNearObject() ? 0.9 : 0.1; } get_brightness() { return this.o.brightness() / 100; } get_proximity() { return this.o.isNearObject() ? 220 : 10; } set_led_pwm() { return 1; } }
@@ -4572,11 +4682,11 @@ function makeRuntime(io) {
   };
   const classes = {
     motor: VexMotor, motor_group: VexMotorGroup, drivetrain: VexDrivetrain, smartdrive: VexSmartdrive, inertial: VexInertial,
-    rotation: VexRotation, distance: VexDistance, optical: VexOptical, gps: VexGps, digital_out: VexDigitalOut, digital_in: VexDigitalIn,
+    rotation: VexRotation, distance: VexDistance, optical: VexOptical, gps: VexGps, aivision: VexAiVision, colordesc: AiColorDesc, codedesc: AiCodeDesc, digital_out: VexDigitalOut, digital_in: VexDigitalIn,
     pneumatics: VexDigitalOut, led: VexDigitalOut, bumper: VexDigitalIn, limit: VexDigitalIn, pot: VexPot, potV2: VexPotV2,
     brain: VexBrain, controller: VexController, competition: VexCompetition, timer: Timer, task: VexTask, thread: VexTask, color: VexColor,
     Drive: JarDrive, PID: PID,
-    Motor: ProsMotor, MotorGroup: ProsMotorGroup, Imu: ProsImu, IMU: ProsImu, Controller: ProsController, Distance: ProsDistance, Rotation: ProsRotation,
+    Motor: ProsMotor, MotorGroup: ProsMotorGroup, Imu: ProsImu, IMU: ProsImu, Controller: ProsController, Distance: ProsDistance, Rotation: ProsRotation, AIVision: ProsAiVision, AivisionDetectType: PROS_AI_DETECT, AivisionModeType: PROS_AI_MODE,
     Optical: ProsOptical, Gps: ProsGps, Task: ProsTask, ADIDigitalOut: ProsDigitalOut, ADIPneumatics: ProsPneumatics,
     DigitalOut: ProsDigitalOut, Pneumatics: ProsPneumatics, DigitalIn: VexDigitalIn, ADIDigitalIn: VexDigitalIn, ADIButton: VexDigitalIn, ADIPotentiometer: VexPot, Potentiometer: VexPot,
   };
@@ -4595,6 +4705,7 @@ function apiDescriptor() {
   const rt = makeRuntime({ print() { }, loop() { } });
   const classes = {};
   const instProps = {
+    aivision: ['objects', 'objectCount', 'largestObject', 'ALL_TAGS', 'ALL_AIOBJS', 'ALL_COLORS', 'ALL_CODES'],
     brain: ['Screen', 'Timer', 'Battery', 'ThreeWirePort', 'SDcard', 'timer', 'resetTimer', 'programStop'],
     controller: ['Axis1', 'Axis2', 'Axis3', 'Axis4', ...['A', 'B', 'X', 'Y', 'Up', 'Down', 'Left', 'Right', 'L1', 'L2', 'R1', 'R2'].map(b => 'Button' + b), 'Screen'],
     competition: ['bStopTasksBetweenModes', 'bStopAllTasksBetweenModes'],
@@ -4623,7 +4734,7 @@ function apiDescriptor() {
 })();
 
 Object.defineProperty(SIM, 'emptyField', { get() { return SIM.fieldId === 'empty'; }, set(v) { SIM.fieldId = v ? 'empty' : 'override'; } });
-if (typeof module !== 'undefined') module.exports = { FIELDS, wiringReport, assignRoles, ROBOT_DEFAULTS, autonWinPoint, inMidfield, launchNamedTask, taskKilled, SIM, makeRuntime, apiDescriptor, resetWorld, simStep, ROBOT_PRESETS, START_POSITIONS, PORTS, StopSignal, computeScore, FIELD_HALF, IN, sprintf };
+if (typeof module !== 'undefined') module.exports = { FIELDS, wiringReport, assignRoles, ROBOT_DEFAULTS, autonWinPoint, inMidfield, launchNamedTask, taskKilled, SIM, makeRuntime, apiDescriptor, resetWorld, simStep, ROBOT_PRESETS, START_POSITIONS, PORTS, StopSignal, computeScore, FIELD_HALF, IN, sprintf, fieldTags, aiSeeTags, TAG_CODES, goalTagId };
 SIM._raycast = () => raycast(SIM.robot);
 
 // ============================================================================
@@ -6675,6 +6786,36 @@ const View3D = (() => {
       }).catch((e) => console.error(e));
     }
 
+    // ------------------------------------------------------------ AprilTags
+    // a gray panel with the goal's Circle21h7 tag on each of its four flat sides (positions from fieldTags())
+    const tagGroup = new THREE.Group(); scene.add(tagGroup); let tagSrc = null, tagOnCad = null; const tagTex = {};
+    const tagPanelMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a8, roughness: 0.6 });
+    function tagTexture(id) {
+      if (tagTex[id]) return tagTex[id];
+      const cv = document.createElement('canvas'); cv.width = cv.height = 9; const g = cv.getContext('2d'), code = TAG_CODES[id] || '';
+      g.fillStyle = '#ffffff'; g.fillRect(0, 0, 9, 9);
+      for (let k = 0; k < 81; k++) if (code[k] === '0') { g.fillStyle = '#000000'; g.fillRect(k % 9, Math.floor(k / 9), 1, 1); }
+      const tx = new THREE.CanvasTexture(cv); tx.magFilter = THREE.NearestFilter; tx.minFilter = THREE.NearestFilter; tx.generateMipmaps = false;
+      return (tagTex[id] = new THREE.MeshBasicMaterial({ map: tx }));
+    }
+    function syncTags() {
+      const tags = typeof fieldTags === 'function' ? fieldTags() : [];
+      tagGroup.visible = deps.prefs.tags !== false && tags.length > 0;
+      const onCad = !proc.visible;   // VEX's field model, or the simpler stand-in goals (wider)
+      if (tags === tagSrc && onCad === tagOnCad) return; tagSrc = tags; tagOnCad = onCad;
+      while (tagGroup.children.length) tagGroup.remove(tagGroup.children[0]);
+      const panelGeo = new THREE.PlaneGeometry(0.042, 0.042), tagGeo = new THREE.PlaneGeometry(0.036, 0.036);
+      for (const t of tags) {
+        const n = new THREE.Vector3(t.n[0], t.n[2], -t.n[1]);
+        const plate = new THREE.Mesh(panelGeo, tagPanelMat), tag = new THREE.Mesh(tagGeo, tagTexture(t.id));
+        let px = t.x, py = t.y;
+        if (!onCad) { const g = t.goal, out = g.r * (1 - 0.08 * t.z / g.h) * Math.cos(Math.PI / 8) + 1.2, dx = Math.sign(Math.round(t.n[0] * 10)), dy = Math.sign(Math.round(t.n[1] * 10)); px = g.x + dx * out; py = g.y + dy * out; }
+        plate.position.copy(P(px, py, t.z * M)); plate.lookAt(plate.position.clone().add(n));
+        tag.position.copy(plate.position).addScaledVector(n, 0.0008); tag.quaternion.copy(plate.quaternion);
+        tagGroup.add(plate, tag);
+      }
+    }
+
     // ----------------------------------------------------------------- robot
     const robot = new THREE.Group(); scene.add(robot);
     let robotKey = '';
@@ -6957,6 +7098,7 @@ const View3D = (() => {
       const now = performance.now(), dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
       const fld = F(); if (!fld) return;
       for (const m of cadGoals) m.visible = fld.goals.length > 0;
+      syncTags();
       if (goalsBuiltFor !== fld) { buildGoals(); buildStatic(); itemMeshes.forEach(m => elGroup.remove(m)); itemMeshes.clear(); stackBlobs.forEach(b => elGroup.remove(b)); stackBlobs.clear(); }
       const img = deps.getRobotImage(SIM.preset.id); const key = SIM.preset.id + '|' + (img && img.complete && img.naturalWidth ? img.src.length : 0) + '|' + (deps.robotModelKey ? deps.robotModelKey(SIM.preset) : '') + '|' + (SIM.preset.height || '') + '|' + shapeKey();
       if (key !== robotKey) buildRobot();
@@ -7028,7 +7170,9 @@ const View3D = (() => {
     function setVisible(v) { visible = v; canvas.style.display = v ? 'block' : 'none'; }
     setCamera('orbit');
     loadCAD();
-    return { update, resize, setCamera, setScenery, setVisible, SCENERY_NAMES: Object.fromEntries(Object.entries(SCENERY).map(([k, v]) => [k, v.name])), canvas, get mode() { return camMode; }, get renderCost() { return renderCost; }, get modelLive() { return modelLive; }, heldRise: (k) => heldRise(k) };
+    // for tests and screenshots: put the orbit camera at a field point (mm, mm, m) looking at another
+    const aim = (x, y, h, tx, ty, th) => { setCamera('orbit'); camera.position.copy(P(x, y, h)); controls.target.copy(P(tx, ty, th)); controls.update(); };
+    return { update, resize, setCamera, setScenery, setVisible, aim, SCENERY_NAMES: Object.fromEntries(Object.entries(SCENERY).map(([k, v]) => [k, v.name])), canvas, get mode() { return camMode; }, get renderCost() { return renderCost; }, get modelLive() { return modelLive; }, heldRise: (k) => heldRise(k) };
   }
   return { ensureThree, create };
 })();
@@ -8555,6 +8699,12 @@ const RobotModels = (() => {
       c.beginPath(); for (let i = 0; i < 8; i++) { const a = Math.PI / 8 + i * Math.PI / 4; c[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * r, y + Math.sin(a) * r); } c.closePath();
       c.fillStyle = g.color === 'red' ? '#d7383d' : g.color === 'blue' ? '#2f6fe0' : '#1d2026'; c.fill(); c.strokeStyle = '#e6e8ee'; c.lineWidth = 1.2; c.stroke();
       c.beginPath(); c.arc(x, y, r * 0.42, 0, Math.PI * 2); c.fillStyle = '#0b0c0f'; c.fill();
+      if (prefs.tags !== false) {   // AprilTag panels on the four flat sides
+        const id = goalTagId(g, F.goals), q = Math.max(5, 46 * K), d = r * 0.93;
+        c.font = `700 ${Math.max(6, q * 0.72)}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle';
+        for (const [dx, dy] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) { const px = x + dx * d, py = y + dy * d; c.fillStyle = '#f4f5f7'; c.fillRect(px - q / 2, py - q / 2, q, q); c.fillStyle = '#111'; c.fillText(String(id), px, py + 0.5); }
+        c.textBaseline = 'alphabetic';
+      }
       const top = g.stack[g.stack.length - 1]; if (top) drawItem(c, x, y, top, 0.9);
       if (g.stack.length) { c.fillStyle = '#fff'; c.font = `700 ${Math.max(9, 11 * S / 700)}px system-ui`; c.textAlign = 'center'; c.fillText(String(g.stack.length), x, y - r - 4); }
     }
@@ -8563,6 +8713,16 @@ const RobotModels = (() => {
     // elements
     for (const e of F.elements) drawStack(c, e);
     drawRobot(c, SIM.robot);
+    if (prefs.tags !== false && F.goals.length) for (const dv of SIM.devices) {
+      if (!dv.obj || !(dv.obj instanceof VexAiVision || dv.obj instanceof ProsAiVision)) continue;
+      const cam = aiCamera(dv.obj.port), [cx, cy] = P2(cam.x, cam.y), yaw = Math.atan2(cam.f[1], cam.f[0]), half = 37 * Math.PI / 180, R = 1100 * K;
+      c.save(); c.beginPath(); c.moveTo(cx, cy); c.arc(cx, cy, R, -(yaw + half), -(yaw - half)); c.closePath();
+      c.fillStyle = 'rgba(120, 200, 255, 0.10)'; c.fill(); c.strokeStyle = 'rgba(120, 200, 255, 0.45)'; c.lineWidth = 1; c.stroke();
+      const seen = aiSeeTags(dv.obj.port); c.strokeStyle = '#7cf'; c.lineWidth = 1.5; c.setLineDash([4, 3]);
+      const tags = fieldTags();
+      for (const t of seen) { const tg = tags.find(q => q.id === t.id && q.face === t.face); if (!tg) continue; const [tx, ty] = P2(tg.x, tg.y); c.beginPath(); c.moveTo(cx, cy); c.lineTo(tx, ty); c.stroke(); }
+      c.restore();
+    }
     { const r = SIM.robot; heldDrawOrder(r).forEach((it) => { const l = heldLocal(r, it), w = toWorld(r, l.x, l.y); const [x, y] = P2(w.x, w.y); drawItem(c, x, y, it, 1, true); }); }
     // measure
     if (measure.on && measure.pt) {
@@ -8874,6 +9034,7 @@ const RobotModels = (() => {
       else if (pt.sensor === 'limit' || pt.sensor === 'bumper') v = adiInput(port) ? 'pressed' : 'released';
       else if (pt.sensor === 'pot' || pt.sensor === 'rotation') { const l = pt.sensor === 'pot' ? new VexPot(port).get_angle() : sensorOnLift(port); v = l != null && String(pt.on || '').startsWith('lift:') ? l.toFixed(1) + '°' : pt.on === 'fwd' ? 'forward tracking wheel' : pt.on === 'side' ? 'sideways tracking wheel' : '—'; }
       else if (pt.sensor === 'distance') { const d = raycast(SIM.robot, 2000, sensorMount(port, 'distance', 'front')); v = d >= 2000 ? 'nothing in range' : Math.round(d) + ' mm'; }
+      else if (pt.sensor === 'aivision') { const sn = aiSeeTags(port); v = sn.length ? 'sees tag ' + sn.map(t => t.id).join(', ') : 'no tags in view'; }
       else v = 'PORT' + port;
       return `<tr><td>${nmx}</td><td>${v}</td></tr>`;
     };
@@ -9776,7 +9937,10 @@ const RobotModels = (() => {
         body += `<div class="rrow sub"><label>Type</label><select ${a('sensor')} ${ro}>${opt(pt.sensor || 'distance', Object.entries(SENSOR_TYPES).map(([k, v]) => [k, v.name]))}</select></div>`;
         body += T.adi ? `<div class="rrow sub"><label>3-wire port</label><select ${a('port')} ${ro}>${opt(pt.port || '', ADI_OPTS)}</select></div>`
           : `<div class="rrow sub"><label>Port</label><input type="number" ${a('port')} value="${esc(pt.port || '')}" min="1" max="21" step="1" placeholder="1-21" ${ro}></div>`;
-        if (pt.sensor === 'distance' || pt.sensor === 'optical' || pt.sensor === 'bumper') body += `<div class="rrow sub"><label>Faces</label><select ${a('side')} ${ro}>${opt(pt.side || 'front', SIDES)}</select></div>`;
+        if (pt.sensor === 'distance' || pt.sensor === 'optical' || pt.sensor === 'bumper' || pt.sensor === 'aivision') body += `<div class="rrow sub"><label>Faces</label><select ${a('side')} ${ro}>${opt(pt.side || 'front', SIDES)}</select></div>`;
+        if (pt.sensor === 'aivision') body += `<div class="rrow sub"><label>Height off the floor (in)</label><input type="number" ${a('height')} value="${pt.height !== undefined && pt.height !== '' ? esc(pt.height) : 10}" step="0.5" min="1" max="24" ${ro}></div>
+          <div class="rrow sub"><label>Tilted up (°)</label><input type="number" ${a('tilt')} value="${esc(pt.tilt || 0)}" step="5" min="-45" max="45" ${ro}></div>
+          <div class="note sub">Sees the AprilTags on the goals: 74° wide, 63° tall, 320×240 pixels. Small tags are only readable up close (about 1 m).</div>`;
         if (pt.sensor === 'rotation') body += `<div class="rrow sub"><label>Measures</label><select ${a('on')} ${ro}>${opt(pt.on || '', [['', 'Nothing yet'], ['fwd', 'Forward tracking wheel'], ['side', 'Sideways tracking wheel'], ...liftOpts.map(l => ['lift:' + l.id, (l.name || 'Lift') + ' (on its axle)'])])}</select></div>`;
         if (pt.sensor === 'pot') body += `<div class="rrow sub"><label>Measures</label><select ${a('on')} ${ro}>${opt(pt.on || '', [['', 'Nothing yet'], ...liftOpts.map(l => ['lift:' + l.id, (l.name || 'Lift') + ' (on its axle)'])])}</select></div>
           <div class="rrow sub"><label>Reads at the bottom (°)</label><input type="number" ${a('offset')} value="${pt.offset || 0}" step="5" min="0" max="333" ${ro}></div>`;
@@ -10303,6 +10467,7 @@ const RobotModels = (() => {
       { t: 'h', label: 'Show' },
       { t: 'check', label: 'Path trail', checked: prefs.trail, action: () => $('#trailBtn').click() },
       { t: 'check', label: 'Coordinates (2D)', checked: prefs.grid, action: () => $('#gridBtn').click() },
+      { t: 'check', label: 'AprilTags and AI Vision view', checked: prefs.tags !== false, action: () => { prefs.tags = prefs.tags === false; savePrefs(); } },
       { t: 'check', label: 'Measure tool (2D)', sub: 'Click the field for distance and heading from the robot', checked: measure.on, disabled: !!prefs.view3d, action: () => $('#measureBtn').click() },
       { t: 'h', label: 'Bottom-right panel' },
       ...SIM_TABS.map(([v, l]) => ({ t: 'radio', label: l, checked: simTab === v, action: () => $(`#simTabs .tab[data-p=${v}]`).click() })),
