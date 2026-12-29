@@ -1,0 +1,216 @@
+import { DiscDevice } from './disc-device.js';
+import { readDiscInfo } from './disc-info.js';
+import { setupKeyboard } from './input.js';
+import { Gamepads, padName } from './gamepad.js';
+import { setupGamepadDialog } from './gamepad-dialog.js';
+import { VERSION, CORE_VERSION } from './version.js';
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('outputCanvas');
+const screen = canvas.getContext('bitmaprenderer');
+const GB = 1024 ** 3;
+const MB = 1024 ** 2;
+
+$('version').textContent = `v${VERSION}`;
+
+let core = null;
+let started = false;
+
+const setStatus = (text, isError = false) => {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', isError);
+};
+const log = (text) => {
+  $('log').textContent += `${text}\n`;
+  $('log').scrollTop = $('log').scrollHeight;
+  if (/^Failed to start/.test(text)) setStatus(text, true);
+};
+
+// The browser slows down hidden pages, so freezes around these lines are not the emulator's fault.
+document.addEventListener('visibilitychange', () => {
+  log(document.hidden ? 'Page went to the background' : 'Page is visible again');
+});
+
+const disc = new DiscDevice((message) => setStatus(message, true));
+
+function showDiscStats(s) {
+  const lookups = s.hits + s.misses;
+  $('sFile').textContent = `${(disc.file.size / GB).toFixed(2)} GB`;
+  $('sRead').textContent = `${(s.bytesFromDisk / MB).toFixed(0)} MB`;
+  $('sCache').textContent = `${s.cachedChunks} / 64 MB`;
+  $('sHits').textContent = lookups ? `${((s.hits / lookups) * 100).toFixed(1)}%` : '–';
+  $('sRequests').textContent = s.requests.toLocaleString();
+}
+
+// For hosts that can't send the headers that threads need. See sw.js.
+async function addHeaders() {
+  try {
+    if (sessionStorage.getItem('addedHeaders')) return false; // already tried, don't reload forever
+    setStatus('Setting up the player for the first time…');
+    const ready = new Promise((resolve) => {
+      if (navigator.serviceWorker.controller) resolve();
+      else navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
+    });
+    await navigator.serviceWorker.register(new URL('../sw.js', import.meta.url));
+    await ready;
+    sessionStorage.setItem('addedHeaders', '1');
+    location.reload();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function loadCore() {
+  if (!crossOriginIsolated) {
+    if (!isSecureContext || location.protocol === 'file:') {
+      setStatus('The player needs HTTPS, or to be opened through "node server.js" on this computer.', true);
+    } else if (!(await addHeaders())) {
+      setStatus("Your browser didn't let the player set itself up. Try Chrome or Edge, outside of a private window.", true);
+    }
+    return;
+  }
+  sessionStorage.removeItem('addedHeaders');
+  const url = new URL('../core/Play.js', import.meta.url).href;
+  const { default: Play } = await import(url);
+  core = await Play({
+    locateFile: (path) => new URL(`../core/${path}`, import.meta.url).href,
+    mainScriptUrlOrBlob: url,
+    print: log,
+    printErr: log,
+    // The graphics thread draws off-screen and sends each finished frame here.
+    onFramesCaptured: saveCapture,
+    onGsFrame: (bitmap) => screen.transferFromImageBitmap(bitmap),
+  });
+  core.FS.mkdir('/work');
+  await new Promise((resolve) => {
+    core.onVmReady = resolve;
+    core.ccall('initVm', '', [], []);
+  });
+  if (core.getCoreVersion?.() !== CORE_VERSION) {
+    setStatus('Your browser kept an old copy of some files. Press Ctrl+Shift+R to refresh.', true);
+    return;
+  }
+  gamepads.core = core;
+  setStatus('Ready. Choose a PS2 disc image you own.');
+  $('pick').disabled = false;
+}
+
+async function boot(file) {
+  if (!core || started) return;
+  const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+  if (!['.iso', '.chd', '.cso', '.isz', '.bin', '.elf'].includes(ext)) {
+    setStatus(`"${file.name}" isn't a supported file. Use .iso, .chd, .cso, .isz, .bin or .elf.`, true);
+    return;
+  }
+
+  started = true;
+  $('pick').disabled = true;
+  $('overlay').hidden = true;
+  $('reset').hidden = false;
+  $('capture').hidden = false;
+  $('fps').hidden = false;
+  canvas.focus();
+
+  if (ext === '.elf') {
+    // Homebrew programs are small, so these are copied in whole.
+    core.FS.writeFile('/work/boot.elf', new Uint8Array(await file.arrayBuffer()));
+    $('game').textContent = file.name;
+    core.bootElf('/work/boot.elf');
+  } else {
+    disc.open(file);
+    $('game').textContent = file.name;
+    if (ext === '.iso') {
+      const info = await readDiscInfo(disc);
+      if (info?.serial) $('game').textContent = `${file.name} (${info.serial})`;
+      if (!info?.isPs2) log('Warning: no PS2 boot entry found on this disc.');
+    }
+    disc.connect(core);
+    core.bootDiscImage(`disc${ext}`);
+  }
+  setStatus('Running. Click the screen to give it keyboard focus.');
+
+  core.clearStats();
+  core.fetchGsBusyTime();
+  let last = performance.now();
+  // Running totals, see getStatTime() in the core
+  const readTimes = () => [0, 1, 2, 3].map((i) => core.getStatTime(i));
+  let lastTimes = readTimes();
+  setInterval(() => {
+    const now = performance.now();
+    const elapsed = now - last;
+    last = now;
+    const fps = ((core.getFrames() * 1000) / elapsed).toFixed(0);
+    core.clearStats();
+    $('sFps').textContent = fps;
+    const percent = (ms) => `${Math.min(Math.max((ms / elapsed) * 100, 0), 100).toFixed(0)}%`;
+    const times = readTimes();
+    const [idle, graphics, discWait, compile] = times.map((t, i) => t - lastTimes[i]);
+    lastTimes = times;
+    const processor = percent(elapsed - idle - graphics - discWait);
+    const gpu = percent(core.fetchGsBusyTime());
+    $('sProcessor').textContent = processor;
+    $('sGraphics').textContent = gpu;
+    // Also over the game, so that it's visible in fullscreen and in recordings
+    let details = `PS2 CPU ${processor} · graphics ${gpu}`;
+    if (compile > elapsed * 0.05) details += ` · translating ${percent(compile)}`;
+    if (discWait > elapsed * 0.05) details += ` · disc ${percent(discWait)}`;
+    $('fps').innerHTML = `${fps} FPS<small>${details}</small>`;
+    $('sCompile').textContent = percent(compile);
+    $('sDisc').textContent = percent(discWait);
+    $('sBlocks').textContent = core.getCompileCount().toLocaleString();
+    if (disc.stats) showDiscStats(disc.stats);
+  }, 1000);
+}
+
+// Saves the graphics commands of a few frames, to replay when tracking down a visual bug.
+function saveCapture(bytes) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([bytes]));
+  link.download = 'ps2-frame-capture.zip';
+  link.click();
+  URL.revokeObjectURL(link.href);
+  $('capture').disabled = false;
+  setStatus('Frame captured: ps2-frame-capture.zip is in your Downloads folder.');
+}
+
+const tryBoot = (file) => boot(file).catch((err) => setStatus(err.message, true));
+
+$('pick').onclick = () => $('file').click();
+$('file').onchange = (e) => e.target.files[0] && tryBoot(e.target.files[0]);
+$('reset').onclick = () => location.reload();
+$('fullscreen').onclick = () => {
+  // Fullscreen the wrapper, not the canvas, so the FPS counter stays visible.
+  canvas.parentElement.requestFullscreen();
+  canvas.focus();
+};
+function capture() {
+  if (!started || $('capture').disabled) return;
+  $('capture').disabled = true;
+  setStatus('Capturing…');
+  core.captureFrames();
+  canvas.focus();
+}
+$('capture').onclick = capture;
+canvas.addEventListener('keydown', (e) => {
+  if (e.isTrusted && e.code === 'KeyC' && !e.repeat) capture();
+});
+canvas.onclick = () => canvas.focus();
+
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', (e) => {
+  e.preventDefault();
+  if (e.dataTransfer.files[0]) tryBoot(e.dataTransfer.files[0]);
+});
+
+setupKeyboard(canvas);
+const gamepads = new Gamepads(() => {
+  const names = [0, 1].map((player) => gamepads.getPad(player))
+    .map((pad, player) => pad && `Player ${player + 1}: ${padName(pad)}`).filter(Boolean);
+  $('gamepad').textContent = names.join(' · ') || 'No controller. Press a button on it to connect.';
+  gamepadDialog.refresh();
+});
+const gamepadDialog = setupGamepadDialog(gamepads, () => canvas.focus());
+$('controller').onclick = () => gamepadDialog.open();
+
+loadCore().catch((err) => setStatus(`Couldn't load the PS2 core: ${err.message}`, true));

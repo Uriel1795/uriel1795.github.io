@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Files are found relative to this page. When it's opened as /emu instead of /emu/, say where they are. -->
+  <script>
+    if (!/(\/|\.html)$/.test(location.pathname)) {
+      const base = document.createElement('base');
+      base.href = `${location.pathname}/`;
+      document.head.append(base);
+    }
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PS2 Web Player</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>PS2 Web Player</h1>
+    <div class="actions">
+      <button id="reset" hidden>Change game</button>
+      <button id="capture" hidden title="Shortcut: C">Capture frame</button>
+      <button id="controller">Controller</button>
+      <button id="fullscreen">Fullscreen</button>
+      <span id="version"></span>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <div class="screen">
+        <!-- The core renders at 640x480. Resize it with CSS, not these attributes. -->
+        <canvas id="outputCanvas" width="640" height="480" tabindex="0"></canvas>
+        <div id="fps" hidden>– FPS</div>
+        <div id="overlay">
+          <button id="pick" class="primary" disabled>Choose disc image</button>
+          <p>or drop an .iso or .chd here</p>
+        </div>
+      </div>
+      <p id="status" role="status">Loading PS2 core…</p>
+      <input id="file" type="file" accept=".iso,.chd,.cso,.isz,.bin,.elf" hidden>
+    </section>
+
+    <aside>
+      <h2>Disc</h2>
+      <p id="game">No game loaded</p>
+      <dl>
+        <dt>Image size</dt><dd id="sFile">–</dd>
+        <dt>Read from disk</dt><dd id="sRead">–</dd>
+        <dt>Held in memory</dt><dd id="sCache">–</dd>
+        <dt>Cache hits</dt><dd id="sHits">–</dd>
+        <dt>Read requests</dt><dd id="sRequests">–</dd>
+      </dl>
+
+      <h2>Performance</h2>
+      <dl>
+        <dt>Frames/s</dt><dd id="sFps">–</dd>
+        <dt>PS2 processor busy</dt><dd id="sProcessor">–</dd>
+        <dt>PS2 graphics busy</dt><dd id="sGraphics">–</dd>
+        <dt>Translating game code</dt><dd id="sCompile">–</dd>
+        <dt>Waiting for disc</dt><dd id="sDisc">–</dd>
+        <dt>Code blocks compiled</dt><dd id="sBlocks">–</dd>
+      </dl>
+
+      <h2>Controller</h2>
+      <p id="gamepad">No controller. Press a button on it to connect.</p>
+
+      <h2>Keyboard</h2>
+      <dl>
+        <dt>Cross / Circle</dt><dd>Z / X</dd>
+        <dt>Square / Triangle</dt><dd>A / S</dd>
+        <dt>D-pad</dt><dd>Arrows</dd>
+        <dt>Start / Select</dt><dd>Enter / Backspace</dd>
+        <dt>L1 L2 L3</dt><dd>1 2 3</dd>
+        <dt>R1 R2 R3</dt><dd>8 9 0</dd>
+        <dt>Left stick</dt><dd>T F G H</dd>
+        <dt>Right stick</dt><dd>I J K L</dd>
+        <dt>Capture frame</dt><dd>C</dd>
+      </dl>
+    </aside>
+  </main>
+
+  <dialog id="padDialog" aria-labelledby="padTitle">
+    <div class="padHead">
+      <h2 id="padTitle">Controller</h2>
+      <button id="padClose">Done</button>
+    </div>
+    <div id="padPlayers"><button></button><button></button></div>
+    <p id="padNone">Connect a controller by USB or Bluetooth, then press any button on it.</p>
+    <div id="padSettings">
+      <p id="padHelp" aria-live="polite"></p>
+      <div id="padButtons" class="maps"></div>
+      <h2>Sticks</h2>
+      <div class="sticks">
+        <div id="padLeft" class="stick" aria-hidden="true"><i></i></div>
+        <div id="padRight" class="stick" aria-hidden="true"><i></i></div>
+        <label>Dead zone <output id="padDeadzoneValue"></output>
+          <input id="padDeadzone" type="range" min="0" max="50">
+          <small>Raise this if your character moves by itself.</small>
+        </label>
+      </div>
+      <div id="padSticks" class="maps"></div>
+    </div>
+    <div class="padFoot">
+      <button id="padAll">Map everything</button>
+      <button id="padReset">Reset to default</button>
+      <span id="padSaved" role="status"></span>
+    </div>
+  </dialog>
+
+  <details>
+    <summary>Core log</summary>
+    <pre id="log"></pre>
+  </details>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

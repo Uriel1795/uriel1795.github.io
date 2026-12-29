@@ -1,0 +1,7 @@
+{
+  "name": "ps2-web-player",
+  "version": "0.13.1",
+  "private": true,
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
