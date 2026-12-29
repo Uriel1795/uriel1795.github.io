@@ -14,6 +14,12 @@ You should see a white square moving across a coloured screen. Then try a disc i
 
 Opening `index.html` directly won't work: the core needs headers that `server.js` sends.
 
+## If a game runs slowly
+
+- Close other browser tabs and apps. They share the same graphics chip, and this can make the biggest difference.
+- Turn on **Frame skip** in the side panel. When graphics can't keep up, it draws fewer pictures so the game stays closer to full speed. It only works with games that draw into alternating buffers, and it's off by default.
+- Look at the line in the top left corner. The higher of `PS2 CPU` and `graphics` is what's holding the game back. Frame skip only helps with `graphics`.
+
 ## Files
 
 | File | Job |

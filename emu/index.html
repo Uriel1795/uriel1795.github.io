@@ -62,7 +62,16 @@
         <dt>Waiting for disc</dt><dd id="sDisc">–</dd>
         <dt>Code blocks compiled</dt><dd id="sBlocks">–</dd>
         <dt>Reused from last time</dt><dd id="sSaved">–</dd>
+        <dt>Pictures skipped</dt><dd id="sSkipped">–</dd>
       </dl>
+      <label class="setting">Frame skip
+        <select id="frameSkip">
+          <option value="0">Off</option>
+          <option value="1">Auto (up to 1 of 2)</option>
+          <option value="2">Auto (up to 2 of 3)</option>
+        </select>
+        <small>Draws fewer pictures when graphics can't keep up, so the game stays closer to full speed.</small>
+      </label>
 
       <h2>Controller</h2>
       <p id="gamepad">No controller. Press a button on it to connect.</p>

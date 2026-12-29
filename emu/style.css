@@ -88,3 +88,10 @@ dialog button { background: var(--bg); }
 .stick i { width: 16px; height: 16px; border-radius: 50%; background: var(--accent); }
 @media (max-width: 560px) { .maps { grid-template-columns: 1fr; } }
 #fps small { margin-left: 10px; color: #b9c0d0; font-size: 12px; font-weight: 400; }
+
+.setting { display: block; margin-bottom: 20px; }
+.setting select {
+  display: block; width: 100%; margin: 4px 0; padding: 7px 8px; font: inherit; color: var(--text);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+}
+.setting small { color: var(--muted); }

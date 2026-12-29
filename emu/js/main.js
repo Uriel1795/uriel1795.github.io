@@ -93,6 +93,7 @@ async function loadCore() {
     return;
   }
   gamepads.core = core;
+  core.setFrameSkip(Number($('frameSkip').value));
   setStatus('Ready. Choose a PS2 disc image you own.');
   $('pick').disabled = false;
 }
@@ -166,6 +167,9 @@ async function boot(file) {
     $('sGraphics').textContent = gpu;
     // Also over the game, so that it's visible in fullscreen and in recordings
     let details = `PS2 CPU ${processor} · graphics ${gpu}`;
+    const skipped = core.fetchSkippedRatio();
+    $('sSkipped').textContent = `${(skipped * 100).toFixed(0)}%`;
+    if (skipped > 0) details += ` · skipping ${(skipped * 100).toFixed(0)}%`;
     if (compile > elapsed * 0.05) details += ` · translating ${percent(compile)}`;
     if (discWait > elapsed * 0.05) details += ` · disc ${percent(discWait)}`;
     $('fps').innerHTML = `${fps} FPS<small>${details}</small>`;
@@ -216,6 +220,17 @@ addEventListener('drop', (e) => {
   e.preventDefault();
   if (e.dataTransfer.files[0]) tryBoot(e.dataTransfer.files[0]);
 });
+
+// Browsers can refuse storage, the setting then lasts until the page is closed.
+try {
+  const saved = localStorage.getItem('frameSkip');
+  if (['0', '1', '2'].includes(saved)) $('frameSkip').value = saved;
+} catch {}
+$('frameSkip').onchange = () => {
+  core?.setFrameSkip(Number($('frameSkip').value));
+  try { localStorage.setItem('frameSkip', $('frameSkip').value); } catch {}
+  if (started) canvas.focus();
+};
 
 setupKeyboard(canvas);
 const gamepads = new Gamepads(() => {
