@@ -1,5 +1,6 @@
 import { DiscDevice } from './disc-device.js';
 import { readDiscInfo } from './disc-info.js';
+import { CodeCache } from './code-cache.js';
 import { setupKeyboard } from './input.js';
 import { Gamepads, padName } from './gamepad.js';
 import { setupGamepadDialog } from './gamepad-dialog.js';
@@ -112,19 +113,31 @@ async function boot(file) {
   $('fps').hidden = false;
   canvas.focus();
 
+  // Translated code is saved for each game
+  const useSavedCode = async (game) => {
+    setStatus('Starting…');
+    const codeCache = new CodeCache(core, game);
+    await codeCache.load();
+    codeCache.start();
+  };
+
   if (ext === '.elf') {
     // Homebrew programs are small, so these are copied in whole.
     core.FS.writeFile('/work/boot.elf', new Uint8Array(await file.arrayBuffer()));
     $('game').textContent = file.name;
+    await useSavedCode(`${file.name}:${file.size}`);
     core.bootElf('/work/boot.elf');
   } else {
     disc.open(file);
     $('game').textContent = file.name;
+    let game = `${file.name}:${file.size}`;
     if (ext === '.iso') {
       const info = await readDiscInfo(disc);
+      if (info?.serial) game = `${info.serial}:${file.size}`;
       if (info?.serial) $('game').textContent = `${file.name} (${info.serial})`;
       if (!info?.isPs2) log('Warning: no PS2 boot entry found on this disc.');
     }
+    await useSavedCode(game);
     disc.connect(core);
     core.bootDiscImage(`disc${ext}`);
   }
@@ -159,6 +172,7 @@ async function boot(file) {
     $('sCompile').textContent = percent(compile);
     $('sDisc').textContent = percent(discWait);
     $('sBlocks').textContent = core.getCompileCount().toLocaleString();
+    $('sSaved').textContent = core.getSavedFunctionCount().toLocaleString();
     if (disc.stats) showDiscStats(disc.stats);
   }, 1000);
 }

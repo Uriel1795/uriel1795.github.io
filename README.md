@@ -25,6 +25,7 @@ Opening `index.html` directly won't work: the core needs headers that `server.js
 | `public/js/input.js` | Keyboard fixes |
 | `public/js/gamepad.js` | Reads controllers and applies the button mapping |
 | `public/js/gamepad-dialog.js` | The Controller window |
+| `public/js/code-cache.js` | Saves translated game code in the browser |
 | `public/js/main.js` | Page logic |
 | `public/sw.js` | Adds the needed headers on hosts that can't send them |
 | `public/core/` | Play! compiled to WebAssembly |
@@ -45,6 +46,13 @@ Threads need two headers (see `server.js`). When the host doesn't send them, the
 The player can't be shown inside a frame of another page.
 
 Don't upload games. Visitors choose a disc image from their own computer, and it never leaves it.
+
+## Saved code
+
+The core translates the game's code for the browser the first time each part of it runs, which causes
+short freezes. The result is saved in the browser (IndexedDB, up to 128 MB for each game) and loaded in
+one go next time, so the second visit is much smoother. It's per browser and per site address, isn't
+sent anywhere, and starts over when the core changes. Clearing the site's data removes it.
 
 ## Performance panel
 
