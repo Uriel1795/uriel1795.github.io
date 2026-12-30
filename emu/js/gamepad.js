@@ -96,6 +96,7 @@ export class Gamepads {
   constructor(onChange) {
     this.onChange = onChange;
     this.core = null;
+    this.touch = null; // on-screen controller, for player 1
     this.suspended = false; // while the mapping window is open
     this.players = [null, null]; // index of the controller used by each player
     this.profiles = new Map();
@@ -187,10 +188,16 @@ export class Gamepads {
     if (this.suspended || document.hidden) return;
     this.players.forEach((_, player) => {
       const pad = this.getPad(player);
-      if (!pad) return;
-      const { buttons, left, right } = this.read(pad);
+      const touch = player === 0 && this.touch?.active ? this.touch : null;
+      if (!pad && !touch) return;
+      let { buttons, left, right } = pad ? this.read(pad) : touch;
+      if (pad && touch) {
+        buttons |= touch.buttons;
+        if (touch.left.some(Boolean)) left = touch.left;
+        if (touch.right.some(Boolean)) right = touch.right;
+      }
       const [lx, ly, rx, ry] = [...left, ...right].map(toByte);
-      this.send(player, buttons, (lx | (ly << 8) | (rx << 16) | (ry << 24)) >>> 0);
+      this.send(player, buttons >>> 0, (lx | (ly << 8) | (rx << 16) | (ry << 24)) >>> 0);
     });
   }
 }

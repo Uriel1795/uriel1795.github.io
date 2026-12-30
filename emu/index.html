@@ -10,9 +10,16 @@
       document.head.append(base);
     }
   </script>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#12141a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="PS2 Player">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
   <title>PS2 Web Player</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -32,13 +39,30 @@
       <div class="screen">
         <!-- The core renders at 640x480. Resize it with CSS, not these attributes. -->
         <canvas id="outputCanvas" width="640" height="480" tabindex="0"></canvas>
+        <div id="touch" aria-hidden="true" hidden>
+          <div class="side left">
+            <b data-button="l2" class="l2 shoulder">L2</b><b data-button="l1" class="l1 shoulder">L1</b>
+            <div data-pad="dpad" class="dpad"><u data-arrow="up"></u><u data-arrow="left"></u><u data-arrow="right"></u><u data-arrow="down"></u></div>
+            <div data-pad="left" class="thumb"><i></i></div>
+            <b data-button="l3" class="l3 click">L3</b>
+          </div>
+          <div class="side right">
+            <b data-button="r1" class="r1 shoulder">R1</b><b data-button="r2" class="r2 shoulder">R2</b>
+            <b data-button="triangle" class="triangle face">△</b><b data-button="square" class="square face">□</b><b data-button="circle" class="circle face">○</b><b data-button="cross" class="cross face">✕</b>
+            <div data-pad="right" class="thumb"><i></i></div>
+            <b data-button="r3" class="r3 click">R3</b>
+          </div>
+          <div class="middle"><b data-button="select" class="select ">Select</b><b data-button="start" class="start ">Start</b></div>
+        </div>
+        <button id="exitFullscreen" aria-label="Exit fullscreen">✕</button>
         <div id="fps" hidden>– FPS</div>
         <div id="overlay">
           <button id="pick" class="primary" disabled>Choose disc image</button>
-          <p>or drop an .iso or .chd here</p>
+          <p id="dropHint">or drop an .iso or .chd here</p>
         </div>
       </div>
       <p id="status" role="status">Loading PS2 core…</p>
+      <p id="homeHint" hidden>To hide the browser's bars on an iPhone, open this page in Safari, tap Share, then <b>Add to Home Screen</b>, and play from the new icon.</p>
       <input id="file" type="file" accept=".iso,.chd,.cso,.isz,.bin,.elf" hidden>
     </section>
 
@@ -73,11 +97,20 @@
         <small>Draws fewer pictures when graphics can't keep up, so the game stays closer to full speed.</small>
       </label>
 
+      <label class="setting">Touch controls
+        <select id="touchMode">
+          <option value="auto">Auto</option>
+          <option value="on">Always on</option>
+          <option value="off">Off</option>
+        </select>
+        <small>They show up in fullscreen. Auto shows them on phones and tablets when no controller is connected.</small>
+      </label>
+
       <h2>Controller</h2>
       <p id="gamepad">No controller. Press a button on it to connect.</p>
 
-      <h2>Keyboard</h2>
-      <dl>
+      <h2 class="keyboard">Keyboard</h2>
+      <dl class="keyboard">
         <dt>Cross / Circle</dt><dd>Z / X</dd>
         <dt>Square / Triangle</dt><dd>A / S</dd>
         <dt>D-pad</dt><dd>Arrows</dd>

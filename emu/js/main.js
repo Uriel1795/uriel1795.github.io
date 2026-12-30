@@ -1,9 +1,12 @@
 import { DiscDevice } from './disc-device.js';
 import { readDiscInfo } from './disc-info.js';
 import { CodeCache } from './code-cache.js';
+import { ShaderCache } from './shader-cache.js';
 import { setupKeyboard } from './input.js';
 import { Gamepads, padName } from './gamepad.js';
 import { setupGamepadDialog } from './gamepad-dialog.js';
+import { TouchControls } from './touch.js';
+import { Fullscreen, isTouchDevice, keepScreenOn, setupSound } from './mobile.js';
 import { VERSION, CORE_VERSION } from './version.js';
 
 const $ = (id) => document.getElementById(id);
@@ -113,36 +116,45 @@ async function boot(file) {
   $('capture').hidden = false;
   $('fps').hidden = false;
   canvas.focus();
+  keepScreenOn();
+  if (isTouchDevice) fullscreen.enter();
+  updateTouch();
 
-  // Translated code is saved for each game
-  const useSavedCode = async (game) => {
+  // Translated code and the list of shaders are saved for each game
+  const useSavedData = async (game, serial) => {
     setStatus('Starting…');
     const codeCache = new CodeCache(core, game);
     await codeCache.load();
     codeCache.start();
+    setStatus('Preparing graphics…');
+    const shaderCache = new ShaderCache(core, game, serial);
+    await shaderCache.prepare();
+    shaderCache.start();
   };
 
   if (ext === '.elf') {
     // Homebrew programs are small, so these are copied in whole.
     core.FS.writeFile('/work/boot.elf', new Uint8Array(await file.arrayBuffer()));
     $('game').textContent = file.name;
-    await useSavedCode(`${file.name}:${file.size}`);
+    await useSavedData(`${file.name}:${file.size}`);
     core.bootElf('/work/boot.elf');
   } else {
     disc.open(file);
     $('game').textContent = file.name;
     let game = `${file.name}:${file.size}`;
+    let serial;
     if (ext === '.iso') {
       const info = await readDiscInfo(disc);
+      serial = info?.serial;
       if (info?.serial) game = `${info.serial}:${file.size}`;
       if (info?.serial) $('game').textContent = `${file.name} (${info.serial})`;
       if (!info?.isPs2) log('Warning: no PS2 boot entry found on this disc.');
     }
-    await useSavedCode(game);
+    await useSavedData(game, serial);
     disc.connect(core);
     core.bootDiscImage(`disc${ext}`);
   }
-  setStatus('Running. Click the screen to give it keyboard focus.');
+  setStatus(isTouchDevice ? 'Running. Tap Fullscreen to play.' : 'Running. Click the screen to give it keyboard focus.');
 
   core.clearStats();
   core.fetchGsBusyTime();
@@ -198,10 +210,10 @@ $('pick').onclick = () => $('file').click();
 $('file').onchange = (e) => e.target.files[0] && tryBoot(e.target.files[0]);
 $('reset').onclick = () => location.reload();
 $('fullscreen').onclick = () => {
-  // Fullscreen the wrapper, not the canvas, so the FPS counter stays visible.
-  canvas.parentElement.requestFullscreen();
+  fullscreen.enter();
   canvas.focus();
 };
+$('exitFullscreen').onclick = () => fullscreen.exit();
 function capture() {
   if (!started || $('capture').disabled) return;
   $('capture').disabled = true;
@@ -238,7 +250,34 @@ const gamepads = new Gamepads(() => {
     .map((pad, player) => pad && `Player ${player + 1}: ${padName(pad)}`).filter(Boolean);
   $('gamepad').textContent = names.join(' · ') || 'No controller. Press a button on it to connect.';
   gamepadDialog.refresh();
+  updateTouch();
 });
+gamepads.touch = new TouchControls($('touch'));
+
+function updateTouch() {
+  const mode = $('touchMode').value;
+  const wanted = mode === 'on' || (mode === 'auto' && isTouchDevice && !gamepads.getPad(0));
+  gamepads.touch.show(wanted && started && fullscreen.active);
+  // Nothing reads the on-screen controller once it's hidden, so don't leave anything held down
+  if (!gamepads.touch.active) gamepads.release();
+}
+// Fullscreen the wrapper, not the canvas, so that everything over the game stays visible
+const fullscreen = new Fullscreen(canvas.parentElement, updateTouch);
+try {
+  const saved = localStorage.getItem('touchMode');
+  if (['auto', 'on', 'off'].includes(saved)) $('touchMode').value = saved;
+} catch {}
+$('touchMode').onchange = () => {
+  try { localStorage.setItem('touchMode', $('touchMode').value); } catch {}
+  updateTouch();
+};
+if (isTouchDevice) {
+  $('file').removeAttribute('accept'); // phones gray out files with extensions they don't know
+  $('dropHint').hidden = true;
+  $('homeHint').hidden = !fullscreen.needsHomeScreen;
+}
+setupSound();
+
 const gamepadDialog = setupGamepadDialog(gamepads, () => canvas.focus());
 $('controller').onclick = () => gamepadDialog.open();
 

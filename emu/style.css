@@ -25,8 +25,6 @@ button:disabled { opacity: .5; cursor: default; }
 main { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 20px; }
 .screen { position: relative; background: #000; border-radius: 8px; overflow: hidden; }
 canvas { display: block; width: 100%; aspect-ratio: 4 / 3; outline: none; }
-.screen:fullscreen { border-radius: 0; }
-.screen:fullscreen canvas { width: 100vw; height: 100vh; object-fit: contain; }
 #fps {
   position: absolute; top: 8px; left: 8px; padding: 2px 8px; border-radius: 4px;
   background: rgb(0 0 0 / .7); color: #7dff9b; font: 600 14px/1.5 ui-monospace, monospace;
@@ -95,3 +93,82 @@ dialog button { background: var(--bg); }
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
 }
 .setting small { color: var(--muted); }
+#homeHint { margin: 6px 0 0; color: var(--muted); }
+
+/* Fullscreen, or covering the page on phones that don't have it */
+.playing, .playing body { overflow: hidden; overscroll-behavior: none; }
+#exitFullscreen { display: none; }
+.screen.filling {
+  position: fixed; inset: 0; z-index: 10; border-radius: 0;
+  width: 100%; height: 100vh; height: 100dvh;
+  display: flex; align-items: center; justify-content: center;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.screen.filling canvas { width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; }
+.screen.filling #fps { top: calc(6px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); }
+@media (pointer: coarse) {
+  .screen.filling #exitFullscreen {
+    display: block; position: absolute; top: env(safe-area-inset-top); left: 50%; translate: -50% 0;
+    width: 48px; height: 40px; padding: 0; background: none; border: 0; opacity: .55; z-index: 2;
+    text-shadow: 0 0 4px #000;
+  }
+  .keyboard { display: none; }
+}
+
+/* On-screen controller. --u is one unit of a drawing that is 340 units high, scaled to the phone */
+#touch {
+  position: absolute; container-type: size; touch-action: none; font-family: system-ui, sans-serif;
+  inset: env(safe-area-inset-top) max(6px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(6px, env(safe-area-inset-left));
+}
+.side, .middle { --u: min(100cqh / 340, 100cqw / 660); position: absolute; }
+.side { width: calc(168 * var(--u)); height: calc(340 * var(--u)); bottom: 0; }
+.side.left { left: 0; }
+.side.right { right: 0; }
+.middle { left: 50%; bottom: calc(6 * var(--u)); translate: -50% 0; display: flex; gap: calc(12 * var(--u)); }
+#touch b, .thumb, .dpad u {
+  display: grid; place-items: center; color: rgb(255 255 255 / .85); font-weight: 600;
+  font-size: calc(15 * var(--u)); background: rgb(40 46 62 / .45); border: 1.5px solid rgb(255 255 255 / .35);
+}
+#touch b.on, .dpad u.on, .thumb.on i { background: rgb(110 168 255 / .75); }
+.side b, .dpad, .thumb { position: absolute; }
+.shoulder { width: calc(78 * var(--u)); height: calc(40 * var(--u)); top: calc(30 * var(--u)); border-radius: calc(10 * var(--u)); }
+.l2, .r1 { left: 0; }
+.l1, .r2 { right: 0; }
+.dpad { left: calc(14 * var(--u)); top: calc(80 * var(--u)); width: calc(120 * var(--u)); height: calc(120 * var(--u)); }
+.dpad u { position: absolute; width: 34%; height: 34%; text-decoration: none; }
+[data-arrow="up"] { left: 33%; top: 0; border-radius: 20% 20% 0 0; }
+[data-arrow="down"] { left: 33%; bottom: 0; border-radius: 0 0 20% 20%; }
+[data-arrow="left"] { left: 0; top: 33%; border-radius: 20% 0 0 20%; }
+[data-arrow="right"] { right: 0; top: 33%; border-radius: 0 20% 20% 0; }
+#touch .face { width: calc(50 * var(--u)); height: calc(50 * var(--u)); border-radius: 50%; font-size: calc(24 * var(--u)); }
+.triangle { top: calc(76 * var(--u)); right: calc(48 * var(--u)); color: #7fe3b8 !important; }
+.square { top: calc(118 * var(--u)); right: calc(92 * var(--u)); color: #f3a6d8 !important; }
+.circle { top: calc(118 * var(--u)); right: calc(4 * var(--u)); color: #ff9c94 !important; }
+.cross { top: calc(160 * var(--u)); right: calc(48 * var(--u)); color: #9cc4ff !important; }
+.thumb { top: calc(222 * var(--u)); width: calc(112 * var(--u)); height: calc(112 * var(--u)); border-radius: 50%; }
+.left .thumb { left: calc(14 * var(--u)); }
+.right .thumb { right: calc(14 * var(--u)); }
+.thumb i { width: 44%; height: 44%; border-radius: 50%; background: rgb(255 255 255 / .35); }
+#touch .click { top: calc(260 * var(--u)); width: calc(36 * var(--u)); height: calc(36 * var(--u)); border-radius: 50%; font-size: calc(13 * var(--u)); }
+.l3 { right: 0; }
+.r3 { left: 0; }
+.middle b { width: calc(66 * var(--u)); height: calc(30 * var(--u)); border-radius: calc(15 * var(--u)); font-size: calc(13 * var(--u)) !important; }
+
+/* Upright: the game on top and the controller below it */
+@media (orientation: portrait) {
+  .screen.filling:has(#touch:not([hidden])) { align-items: flex-start; padding-top: env(safe-area-inset-top); }
+  .screen.filling:has(#touch:not([hidden])) canvas { height: auto; aspect-ratio: 4 / 3; }
+  .screen.filling #exitFullscreen { left: auto; right: 0; translate: none; }
+  #touch { top: calc(75vw + env(safe-area-inset-top)); bottom: max(10px, env(safe-area-inset-bottom)); }
+  .side, .middle { --u: min(100cqh / 400, 100cqw / 400); }
+  .side { bottom: calc((100cqh - 340 * var(--u)) / 2 - 10 * var(--u)); }
+  .middle { bottom: calc((100cqh - 340 * var(--u)) / 2 - 24 * var(--u)); }
+}
+
+@media (max-width: 860px) {
+  body { padding: 12px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left)); }
+  header { flex-wrap: wrap; gap: 8px; }
+  .actions { flex-wrap: wrap; }
+}
+.screen.filling canvas:focus-visible { outline: none; }
