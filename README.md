@@ -31,6 +31,8 @@ Opening `index.html` directly won't work: the core needs headers that `server.js
 | `public/js/input.js` | Keyboard fixes |
 | `public/js/gamepad.js` | Reads controllers and applies the button mapping |
 | `public/js/gamepad-dialog.js` | The Controller window |
+| `public/js/touch.js` | On-screen controller for phones |
+| `public/js/mobile.js` | Fullscreen on phones, sound and screen handling |
 | `public/js/code-cache.js` | Saves translated game code in the browser |
 | `public/js/main.js` | Page logic |
 | `public/sw.js` | Adds the needed headers on hosts that can't send them |
@@ -41,6 +43,16 @@ Opening `index.html` directly won't work: the core needs headers that `server.js
 Connect a controller and press a button on it. The first one is player 1, the second is player 2.
 The **Controller** button opens the mapping window. Mappings are saved in the browser for each
 controller model. Sticks are analog. The keyboard keeps working for player 1.
+
+## Phones and tablets
+
+The game goes fullscreen when it starts, with an on-screen controller. Turn the phone sideways for a bigger
+picture, or hold it upright to have the controller below the game. The ✕ at the top leaves fullscreen.
+The on-screen controller hides when a real one is connected; **Touch controls** in the side panel changes that.
+
+iPhones only allow videos in fullscreen, so the game covers the page instead. To hide Safari's bars too, tap
+Share, then **Add to Home Screen**, and play from the new icon. It keeps its own saved data, so the first
+session there translates the game's code again.
 
 ## Putting it on a website
 
@@ -59,6 +71,8 @@ The core translates the game's code for the browser the first time each part of 
 short freezes. The result is saved in the browser (IndexedDB, up to 128 MB for each game) and loaded in
 one go next time, so the second visit is much smoother. It's per browser and per site address, isn't
 sent anywhere, and starts over when the core changes. Clearing the site's data removes it.
+
+The list of shaders a game uses is saved too (`js/shader-cache.js`), and they're all created before the game starts. `js/known-shaders.js` has a starter list for games that were captured, so even the first visit has most of them.
 
 ## Performance panel
 
