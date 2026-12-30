@@ -55,6 +55,7 @@
           <div class="middle"><b data-button="select" class="select ">Select</b><b data-button="start" class="start ">Start</b></div>
         </div>
         <button id="exitFullscreen" aria-label="Exit fullscreen">✕</button>
+        <div id="savedBadge" role="status"></div>
         <div id="fps" hidden>– FPS</div>
         <div id="overlay">
           <button id="pick" class="primary" disabled>Choose disc image</button>
@@ -62,7 +63,7 @@
         </div>
       </div>
       <p id="status" role="status">Loading PS2 core…</p>
-      <p id="homeHint" hidden>To hide the browser's bars on an iPhone, open this page in Safari, tap Share, then <b>Add to Home Screen</b>, and play from the new icon.</p>
+      <p id="homeHint" hidden>On an iPhone, open this page in Safari, tap Share, then <b>Add to Home Screen</b>, and play from the new icon. It hides the browser's bars, and keeps your saves: in Safari, they can be deleted after a week without playing.</p>
       <input id="file" type="file" accept=".iso,.chd,.cso,.isz,.bin,.elf" hidden>
     </section>
 
@@ -97,6 +98,16 @@
         <small>Draws fewer pictures when graphics can't keep up, so the game stays closer to full speed.</small>
       </label>
 
+      <h2>Saves</h2>
+      <p id="savesNone">Nothing saved yet. Save inside the game as usual, and it stays in this browser.</p>
+      <ul id="saves"></ul>
+      <div class="saveActions">
+        <button id="savesDownload" disabled>Download saves</button>
+        <button id="savesLoad" disabled>Load saves</button>
+      </div>
+      <small id="savesHelp">To continue on another device, download your saves here and load them there.</small>
+      <input id="savesFile" type="file" accept=".zip" hidden>
+
       <label class="setting">Touch controls
         <select id="touchMode">
           <option value="auto">Auto</option>
@@ -123,6 +134,16 @@
       </dl>
     </aside>
   </main>
+
+  <dialog id="replaceDialog" aria-labelledby="replaceTitle">
+    <h2 id="replaceTitle">Replace your saves?</h2>
+    <p>The file has a different copy of these saves. Replacing can't be undone.</p>
+    <ul id="replaceList"></ul>
+    <form method="dialog" class="padFoot">
+      <button value="replace">Replace</button>
+      <button value="" autofocus>Keep mine</button>
+    </form>
+  </dialog>
 
   <dialog id="padDialog" aria-labelledby="padTitle">
     <div class="padHead">

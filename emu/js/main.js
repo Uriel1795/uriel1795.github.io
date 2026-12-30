@@ -2,6 +2,7 @@ import { DiscDevice } from './disc-device.js';
 import { readDiscInfo } from './disc-info.js';
 import { CodeCache } from './code-cache.js';
 import { ShaderCache } from './shader-cache.js';
+import { MemoryCard } from './memory-card.js';
 import { setupKeyboard } from './input.js';
 import { Gamepads, padName } from './gamepad.js';
 import { setupGamepadDialog } from './gamepad-dialog.js';
@@ -19,6 +20,7 @@ $('version').textContent = `v${VERSION}`;
 
 let core = null;
 let started = false;
+let memoryCard = null;
 
 const setStatus = (text, isError = false) => {
   $('status').textContent = text;
@@ -95,6 +97,7 @@ async function loadCore() {
     setStatus('Your browser kept an old copy of some files. Press Ctrl+Shift+R to refresh.', true);
     return;
   }
+  await setupSaves();
   gamepads.core = core;
   core.setFrameSkip(Number($('frameSkip').value));
   setStatus('Ready. Choose a PS2 disc image you own.');
@@ -112,6 +115,8 @@ async function boot(file) {
   started = true;
   $('pick').disabled = true;
   $('overlay').hidden = true;
+  $('savesLoad').disabled = true; // games don't expect their saves to change while they run
+  memoryCard?.start();
   $('reset').hidden = false;
   $('capture').hidden = false;
   $('fps').hidden = false;
@@ -208,7 +213,10 @@ const tryBoot = (file) => boot(file).catch((err) => setStatus(err.message, true)
 
 $('pick').onclick = () => $('file').click();
 $('file').onchange = (e) => e.target.files[0] && tryBoot(e.target.files[0]);
-$('reset').onclick = () => location.reload();
+$('reset').onclick = async () => {
+  await memoryCard?.flush();
+  location.reload();
+};
 $('fullscreen').onclick = () => {
   fullscreen.enter();
   canvas.focus();
@@ -232,6 +240,89 @@ addEventListener('drop', (e) => {
   e.preventDefault();
   if (e.dataTransfer.files[0]) tryBoot(e.dataTransfer.files[0]);
 });
+
+async function setupSaves() {
+  const card = new MemoryCard(core, (err) => {
+    showSaves();
+    showBadge(err ? "Couldn't keep this save" : 'Saved', !!err);
+    if (err) setStatus("Your browser didn't let the player keep your save. Use Download saves before you close the page.", true);
+  });
+  try {
+    await card.load();
+  } catch (err) {
+    log(`Saves are not available: ${err?.message}`);
+    $('savesNone').textContent = "This browser doesn't let the player keep saves, so they're lost when you close the page. Private windows do this.";
+    return;
+  }
+  memoryCard = card;
+  $('savesLoad').disabled = false;
+  showSaves();
+}
+
+function showSaves() {
+  const saves = memoryCard.list();
+  $('savesNone').hidden = saves.length > 0;
+  $('savesDownload').disabled = !saves.length;
+  $('saves').replaceChildren(...saves.map(({ title, size, time }) => {
+    const item = document.createElement('li');
+    const details = document.createElement('small');
+    const date = new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    details.textContent = `${time ? `${date} · ` : ''}${Math.ceil(size / 1024)} KB`;
+    item.append(title, details);
+    return item;
+  }));
+}
+
+let badgeTimer;
+function showBadge(text, isError) {
+  $('savedBadge').textContent = text;
+  $('savedBadge').className = isError ? 'show error' : 'show';
+  clearTimeout(badgeTimer);
+  badgeTimer = setTimeout(() => { $('savedBadge').className = ''; }, isError ? 8000 : 2500);
+}
+
+$('savesDownload').onclick = async () => {
+  const day = new Date().toLocaleDateString('sv'); // 2026-12-30
+  const file = new File([memoryCard.export()], `ps2-saves-${day}.zip`, { type: 'application/zip' });
+  if (isTouchDevice && navigator.canShare?.({ files: [file] })) {
+    // Phones offer to put it in Files, or to send it to another device
+    await navigator.share({ files: [file] }).catch((err) => {
+      if (err.name !== 'AbortError') setStatus(`Couldn't share your saves: ${err.message}`, true);
+    });
+    return;
+  }
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+};
+function askToReplace(saves) {
+  const dialog = $('replaceDialog');
+  $('replaceList').replaceChildren(...saves.map((save) => {
+    const item = document.createElement('li');
+    item.textContent = save.title;
+    return item;
+  }));
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'replace'), { once: true });
+  });
+}
+$('savesLoad').onclick = () => $('savesFile').click();
+$('savesFile').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file || started || $('replaceDialog').open) return;
+  try {
+    const count = await memoryCard.import(file, askToReplace);
+    if (count) setStatus(`Loaded ${count} ${count === 1 ? 'save' : 'saves'}. Choose a disc image to play.`);
+  } catch (err) {
+    setStatus(err.message, true);
+  }
+  showSaves();
+};
 
 // Browsers can refuse storage, the setting then lasts until the page is closed.
 try {
@@ -272,6 +363,7 @@ $('touchMode').onchange = () => {
   updateTouch();
 };
 if (isTouchDevice) {
+  $('savesFile').removeAttribute('accept');
   $('file').removeAttribute('accept'); // phones gray out files with extensions they don't know
   $('dropHint').hidden = true;
   $('homeHint').hidden = !fullscreen.needsHomeScreen;

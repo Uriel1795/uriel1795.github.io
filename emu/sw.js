@@ -14,6 +14,8 @@ self.addEventListener('fetch', (e) => {
     const headers = new Headers(response.headers);
     headers.set('Cross-Origin-Opener-Policy', 'same-origin');
     headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+    // The browser also keeps files in memory, and would use those without asking this first
+    headers.set('Cache-Control', 'no-cache');
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   })());
 });
