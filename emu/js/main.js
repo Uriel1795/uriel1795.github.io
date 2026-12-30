@@ -51,16 +51,14 @@ function showDiscStats(s) {
 // For hosts that can't send the headers that threads need. See sw.js.
 async function addHeaders() {
   try {
-    if (sessionStorage.getItem('addedHeaders')) return false; // already tried, don't reload forever
-    setStatus('Setting up the player for the first time…');
-    const ready = new Promise((resolve) => {
-      if (navigator.serviceWorker.controller) resolve();
-      else navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
-    });
+    const tries = Number(sessionStorage.getItem('addedHeaders')) || 0;
+    if (tries >= 3) return false; // don't reload forever
+    setStatus(tries ? 'Setting up the player…' : 'Setting up the player for the first time…');
     await navigator.serviceWorker.register(new URL('../sw.js', import.meta.url));
-    await ready;
-    sessionStorage.setItem('addedHeaders', '1');
-    location.reload();
+    // It can be there already: reloading with Ctrl+Shift+R skips it, and a normal reload brings it back
+    await navigator.serviceWorker.ready;
+    sessionStorage.setItem('addedHeaders', tries + 1);
+    location.replace(location.href);
     return true;
   } catch {
     return false;
@@ -77,10 +75,10 @@ async function loadCore() {
     return;
   }
   sessionStorage.removeItem('addedHeaders');
-  const url = new URL('../core/Play.js', import.meta.url).href;
+  const url = new URL(`../core/Play.js?v=${VERSION}`, import.meta.url).href;
   const { default: Play } = await import(url);
   core = await Play({
-    locateFile: (path) => new URL(`../core/${path}`, import.meta.url).href,
+    locateFile: (path) => new URL(`../core/${path}?v=${VERSION}`, import.meta.url).href,
     mainScriptUrlOrBlob: url,
     print: log,
     printErr: log,

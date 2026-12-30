@@ -1,4 +1,6 @@
 // Gives the core access to a disc image through disc-worker.js.
+import { VERSION } from './version.js';
+
 const CHUNK = 1024 * 1024;
 // Fields of the block shared with the core, as 32-bit integers
 const FILE_SIZE_LO = 4, FILE_SIZE_HI = 5, REQUESTS = 6, HITS = 7, MISSES = 8, CACHED = 9;
@@ -8,7 +10,7 @@ export class DiscDevice {
     this.file = null;
     this.nextId = 0;
     this.pending = new Map();
-    this.worker = new Worker(new URL('./disc-worker.js', import.meta.url));
+    this.worker = new Worker(new URL(`./disc-worker.js?v=${VERSION}`, import.meta.url));
     this.worker.onerror = (e) => onError(e.message);
     this.worker.onmessage = ({ data }) => {
       if (data.type === 'error') {

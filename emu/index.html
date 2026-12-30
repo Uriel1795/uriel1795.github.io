@@ -2,13 +2,34 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <!-- Files are found relative to this page. When it's opened as /emu instead of /emu/, say where they are. -->
   <script>
+    // Files are found relative to this page. When it's opened as /emu instead of /emu/, say where they are.
     if (!/(\/|\.html)$/.test(location.pathname)) {
       const base = document.createElement('base');
       base.href = `${location.pathname}/`;
       document.head.append(base);
     }
+
+    // Browsers and hosts keep copies of files, and could mix old and new ones after an update. This page is
+    // always checked for changes, so it gives every other file an address that changes with the version.
+    // Has to be the same as in js/version.js, and new files in js/ have to be added here.
+    const version = '0.20.0';
+    const modules = [
+      'code-cache', 'disc-device', 'disc-info', 'gamepad-dialog', 'gamepad',
+      'input', 'known-shaders', 'memory-card', 'mobile', 'shader-cache',
+      'touch', 'version', 'zip',
+    ];
+    const address = (file) => new URL(file, document.baseURI).href;
+    const map = document.createElement('script');
+    map.type = 'importmap';
+    map.textContent = JSON.stringify({
+      imports: Object.fromEntries(modules.map((name) => [address(`js/${name}.js`), address(`js/${name}.js?v=${version}`)])),
+    });
+    const style = document.createElement('link');
+    style.rel = 'stylesheet';
+    style.href = `style.css?v=${version}`;
+    style.setAttribute('blocking', 'render');
+    document.head.append(map, style);
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#12141a">
@@ -20,7 +41,6 @@
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <title>PS2 Web Player</title>
   <link rel="icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
@@ -178,6 +198,11 @@
     <pre id="log"></pre>
   </details>
 
-  <script type="module" src="js/main.js"></script>
+  <script>
+    const main = document.createElement('script');
+    main.type = 'module';
+    main.src = `js/main.js?v=${version}`;
+    document.body.append(main);
+  </script>
 </body>
 </html>
