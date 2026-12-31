@@ -1,6 +1,8 @@
 import { DiscDevice } from './disc-device.js';
 import { readDiscInfo } from './disc-info.js';
 import { CodeCache } from './code-cache.js';
+import { PerformanceReport, describeDevice } from './performance.js';
+import { addToZip } from './zip.js';
 import { ShaderCache } from './shader-cache.js';
 import { MemoryCard } from './memory-card.js';
 import { setupKeyboard } from './input.js';
@@ -21,6 +23,7 @@ $('version').textContent = `v${VERSION}`;
 let core = null;
 let started = false;
 let memoryCard = null;
+let report = null;
 
 const setStatus = (text, isError = false) => {
   $('status').textContent = text;
@@ -165,6 +168,7 @@ async function boot(file) {
   // Running totals, see getStatTime() in the core
   const readTimes = () => [0, 1, 2, 3].map((i) => core.getStatTime(i));
   let lastTimes = readTimes();
+  report = new PerformanceReport(core, log);
   setInterval(() => {
     const now = performance.now();
     const elapsed = now - last;
@@ -179,6 +183,7 @@ async function boot(file) {
     const processor = percent(elapsed - idle - graphics - discWait);
     const gpu = percent(core.fetchGsBusyTime());
     $('sProcessor').textContent = processor;
+    report.addSecond(Number(fps), parseInt(processor, 10), parseInt(gpu, 10));
     $('sGraphics').textContent = gpu;
     // Also over the game, so that it's visible in fullscreen and in recordings
     let details = `PS2 CPU ${processor} · graphics ${gpu}`;
@@ -199,7 +204,15 @@ async function boot(file) {
 // Saves the graphics commands of a few frames, to replay when tracking down a visual bug.
 function saveCapture(bytes) {
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([bytes]));
+  // With everything else that's needed to find out why it's slow
+  const text = [`PS2 Web Player ${VERSION}`, describeDevice(), report?.describe() ?? '', '', $('log').textContent].join('\n');
+  let file = new Blob([bytes]);
+  try {
+    file = addToZip(bytes, { name: 'performance.txt', data: new TextEncoder().encode(text), time: Date.now() });
+  } catch (err) {
+    console.warn(err);
+  }
+  link.href = URL.createObjectURL(file);
   link.download = 'ps2-frame-capture.zip';
   link.click();
   URL.revokeObjectURL(link.href);

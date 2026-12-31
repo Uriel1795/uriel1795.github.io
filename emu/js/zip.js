@@ -15,11 +15,30 @@ const dosDate = (d) => ((Math.max(d.getFullYear(), 1980) - 1980) << 9) | ((d.get
 const fromDos = (date, time) => new Date(
   1980 + (date >> 9), ((date >> 5) & 15) - 1, date & 31, time >> 11, (time >> 5) & 63, (time & 31) * 2).getTime();
 
+// Adds a file to an existing zip
+export function addToZip(bytes, file) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let end = bytes.length - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw new Error('not a zip');
+  const count = view.getUint16(end + 10, true) + 1;
+  const size = view.getUint32(end + 12, true);
+  const start = view.getUint32(end + 16, true);
+  const added = zipParts([file], start);
+  const newEnd = bytes.slice(end, end + 22);
+  const endView = new DataView(newEnd.buffer);
+  endView.setUint16(8, count, true);
+  endView.setUint16(10, count, true);
+  endView.setUint32(12, size + added.directorySize, true);
+  endView.setUint32(16, added.offset, true);
+  endView.setUint16(20, 0, true);
+  return new Blob([bytes.subarray(0, start), ...added.parts, bytes.subarray(start, start + size), ...added.directory, newEnd]);
+}
+
 // files: [{ name, data, time }], folders have a name that ends with "/"
-export function makeZip(files) {
+function zipParts(files, offset) {
   const parts = [];
   const directory = [];
-  let offset = 0;
   for (const { name, data, time } of files) {
     const nameBytes = new TextEncoder().encode(name);
     const date = new Date(time);
@@ -39,7 +58,11 @@ export function makeZip(files) {
     parts.push(new Uint8Array([0x50, 0x4b, 3, 4]), common, nameBytes, data);
     offset += 30 + nameBytes.length + data.length;
   }
-  const size = directory.reduce((total, part) => total + part.byteLength, 0);
+  return { parts, directory, offset, directorySize: directory.reduce((total, part) => total + part.byteLength, 0) };
+}
+
+export function makeZip(files) {
+  const { parts, directory, offset, directorySize: size } = zipParts(files, 0);
   const end = new DataView(new ArrayBuffer(22));
   end.setUint32(0, 0x06054b50, true);
   end.setUint16(8, files.length, true);
